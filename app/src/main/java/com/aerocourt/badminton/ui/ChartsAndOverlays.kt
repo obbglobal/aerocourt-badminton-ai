@@ -33,14 +33,36 @@ fun SkeletonAndTrajectoryOverlay(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+        val canvasW = size.width
+        val canvasH = size.height
+        if (canvasW <= 1f || canvasH <= 1f) return@Canvas
 
-        // Top 5% safety ceiling guide line
+        // Compute exact FIT_CENTER content viewport matching CameraX PreviewView on any screen ratio!
+        val imgAspect = (frame?.imageAspectWH ?: (canvasW / canvasH)).coerceIn(0.35f, 2.85f)
+        val viewAspect = canvasW / canvasH
+        val drawW: Float
+        val drawH: Float
+        val offX: Float
+        val offY: Float
+        if (viewAspect > imgAspect) {
+            drawH = canvasH
+            drawW = canvasH * imgAspect
+            offX = (canvasW - drawW) * 0.5f
+            offY = 0f
+        } else {
+            drawW = canvasW
+            drawH = canvasW / imgAspect
+            offX = 0f
+            offY = (canvasH - drawH) * 0.5f
+        }
+
+        fun mapPt(nx: Float, ny: Float) = Offset(offX + nx * drawW, offY + ny * drawH)
+
+        // Top 5% safety ceiling guide line inside active camera viewport
         drawLine(
-            color = Cyan.copy(alpha = 0.30f),
-            start = Offset(0f, h * 0.05f),
-            end = Offset(w, h * 0.05f),
+            color = Cyan.copy(alpha = 0.32f),
+            start = Offset(offX, offY + drawH * 0.05f),
+            end = Offset(offX + drawW, offY + drawH * 0.05f),
             strokeWidth = 2f,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f))
         )
@@ -55,8 +77,8 @@ fun SkeletonAndTrajectoryOverlay(
                 val age = ((now - p1.timestampMs) / 620f).coerceIn(0f, 1f)
                 drawLine(
                     color = speedColor(p1.speedKmh).copy(alpha = (1f - age) * 0.88f),
-                    start = Offset(p0.xNorm * w, p0.yNorm * h),
-                    end = Offset(p1.xNorm * w, p1.yNorm * h),
+                    start = mapPt(p0.xNorm, p0.yNorm),
+                    end = mapPt(p1.xNorm, p1.yNorm),
                     strokeWidth = (6f + p1.speedKmh / 18f).coerceIn(6f, 22f),
                     cap = StrokeCap.Round
                 )
@@ -74,20 +96,19 @@ fun SkeletonAndTrajectoryOverlay(
             for ((a, b) in pairs) {
                 if (lm[a].visibility < 0.42f || lm[b].visibility < 0.42f) continue
                 val isDom = (frame.resolvedArmRight && ((a == 12 && b == 14) || (a == 14 && b == 16))) ||
-                            (!frame.resolvedArmRight && ((a == 11 && b == 13) || (a == 13 && b == 15)))
+                    (!frame.resolvedArmRight && ((a == 11 && b == 13) || (a == 13 && b == 15)))
                 drawLine(
                     color = if (isDom) Emerald else Cyan.copy(alpha = 0.72f),
-                    start = Offset(lm[a].x * w, lm[a].y * h),
-                    end = Offset(lm[b].x * w, lm[b].y * h),
-                    strokeWidth = if (isDom) 10f else 6f,
+                    start = mapPt(lm[a].x, lm[a].y),
+                    end = mapPt(lm[b].x, lm[b].y),
+                    strokeWidth = if (isDom) 9f else 5.5f,
                     cap = StrokeCap.Round
                 )
             }
 
-            // Virtual Racket Shaft & Oval Head
             val wIdx = if (frame.resolvedArmRight) 16 else 15
-            val wristPt = Offset(lm[wIdx].x * w, lm[wIdx].y * h)
-            val tipPt = Offset(frame.tipNorm.x * w, frame.tipNorm.y * h)
+            val wristPt = mapPt(lm[wIdx].x, lm[wIdx].y)
+            val tipPt = mapPt(frame.tipNorm.x, frame.tipNorm.y)
             val shaftEnd = Offset(
                 wristPt.x + (tipPt.x - wristPt.x) * 0.56f,
                 wristPt.y + (tipPt.y - wristPt.y) * 0.56f
@@ -97,7 +118,7 @@ fun SkeletonAndTrajectoryOverlay(
                 wristPt.y + (tipPt.y - wristPt.y) * 0.79f
             )
             val rLen = hypot(tipPt.x - wristPt.x, tipPt.y - wristPt.y)
-            val major = max(22f, rLen * 0.22f)
+            val major = max(18f, rLen * 0.22f)
             val minor = major * 0.72f
             val deg = atan2(tipPt.y - wristPt.y, tipPt.x - wristPt.x) * (180f / PI.toFloat())
 
@@ -105,7 +126,7 @@ fun SkeletonAndTrajectoryOverlay(
                 color = Color(0xFFE2E8F0),
                 start = wristPt,
                 end = shaftEnd,
-                strokeWidth = 7f,
+                strokeWidth = 6.5f,
                 cap = StrokeCap.Round
             )
             rotate(degrees = deg, pivot = headCenter) {
@@ -113,7 +134,7 @@ fun SkeletonAndTrajectoryOverlay(
                     color = speedColor(frame.racketSpeedKmh),
                     topLeft = Offset(headCenter.x - major, headCenter.y - minor),
                     size = Size(major * 2f, minor * 2f),
-                    style = Stroke(width = 6.5f)
+                    style = Stroke(width = 6f)
                 )
             }
         }
@@ -128,7 +149,7 @@ fun FiveDimRadarChart(
     Canvas(modifier = modifier) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.52f
-        val r = min(size.width, size.height) * 0.38f
+        val r = min(size.width, size.height) * 0.39f
 
         for (lv in listOf(0.25f, 0.5f, 0.75f, 1.0f)) {
             val p = Path()
@@ -142,7 +163,6 @@ fun FiveDimRadarChart(
             drawPath(p, color = Color(0x3394A3B8), style = Stroke(width = 2f))
         }
 
-        // Pro 90% reference pentagon
         val refPath = Path()
         for (i in 0 until 5) {
             val ang = (-PI / 2.0 + i * 2.0 * PI / 5.0).toFloat()
@@ -215,6 +235,6 @@ fun VelocityWaveformChart(
             strokeWidth = 2.5f,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
         )
-        drawCircle(color = Coral, radius = 10f, center = Offset(px, py))
+        drawCircle(color = Coral, radius = 9f, center = Offset(px, py))
     }
 }

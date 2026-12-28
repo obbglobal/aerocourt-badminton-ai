@@ -6,14 +6,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.*
 
-/**
- * Core V2 Anti-Spike Physics & 5-Dimension 100-Point Badminton Swing Analyzer.
- * Identical mathematical rigor to the V2 Precision Studio:
- * - True camera sensor timestamp delta (immune to UI refresh rate)
- * - Multi-segment anthropometric calibration with Frame-1 instant lock & 1.5s warmup
- * - Pre-filtered 1€ landmarks + foreshortening guard + rest-vs-swing teleport circuit breaker
- * - View-invariant 3D + 2D joint angles & overhead stroke trajectory validation
- */
 class SwingBiomechanicsEngine {
 
     private val filterBank = PoseFilterBank()
@@ -22,7 +14,7 @@ class SwingBiomechanicsEngine {
 
     var scaleInitialized = false
         private set
-    var normUnitsPerMeter = 0.42f // normalized [0..1] height units per real meter
+    var normUnitsPerMeter = 0.42f
         private set
     private var maxObservedShoulderNorm = 0f
 
@@ -50,7 +42,7 @@ class SwingBiomechanicsEngine {
         val telemetry: FrameTelemetry,
         val phase: SwingPhase,
         val completedSwing: SwingRecord?,
-        val transientHint: String?
+        val transientHint: BilingualText?
     )
 
     fun reset(resetScale: Boolean = false, warmupMs: Long = 0L, nowMs: Long = System.currentTimeMillis()) {
@@ -90,6 +82,7 @@ class SwingBiomechanicsEngine {
         isSimulated: Boolean = false
     ): ProcessOutput? {
         if (raw2D.size < 33) return null
+        val safeAspect = aspectRatioWH.coerceIn(0.35f, 2.85f)
 
         val dtS = if (lastFrameTsMs > 0L && timestampMs > lastFrameTsMs) {
             ((timestampMs - lastFrameTsMs) / 1000f).coerceIn(0.006f, 0.20f)
@@ -110,10 +103,9 @@ class SwingBiomechanicsEngine {
         val heightM = (userHeightCm.coerceIn(120f, 225f)) / 100f
         val racketM = (racketLengthCm.coerceIn(55f, 72f)) / 100f
 
-        // Aspect-corrected metric coordinates where Y is [0..1] and X is scaled by W/H
-        fun toAspect(k: Int) = Point2D(lm[k].x * aspectRatioWH, lm[k].y, lm[k].visibility, lm[k].jumped)
+        fun toAspect(k: Int) = Point2D(lm[k].x * safeAspect, lm[k].y, lm[k].visibility, lm[k].jumped)
 
-        // 1. Multi-segment Anthropometric Scale Calibration (instant lock on Frame 1!)
+        // 1. Multi-segment Anthropometric Scale Calibration
         if (swingPhase == SwingPhase.IDLE || swingPhase == SwingPhase.WARMUP || !scaleInitialized) {
             val ls = toAspect(11); val rs = toAspect(12)
             val le = toAspect(13); val re = toAspect(14)
@@ -159,7 +151,7 @@ class SwingBiomechanicsEngine {
             }
         }
 
-        // 2. Active Dominant Arm Resolution
+        // 2. Dominant Arm Resolution
         when (handPref) {
             HandPreference.RIGHT -> resolvedArmRight = true
             HandPreference.LEFT -> resolvedArmRight = false
@@ -278,12 +270,12 @@ class SwingBiomechanicsEngine {
                 isGlitch = true
             } else {
                 var rawWristMs = step1WristM / dtS
-                var rawTipMs = (dist2D(tipAspect, Point2D(prev.tipNorm.x * aspectRatioWH, prev.tipNorm.y)) / normUnitsPerMeter) / dtS
+                var rawTipMs = (dist2D(tipAspect, Point2D(prev.tipNorm.x * safeAspect, prev.tipNorm.y)) / normUnitsPerMeter) / dtS
 
                 if (prev2 != null && prev2.resolvedArmRight == resolvedArmRight && !prev.isGlitch) {
                     val dt2 = dtS + prev.dtS
                     val cWrist = (dist2D(domW, prev2.domW) / normUnitsPerMeter) / dt2
-                    val cTip = (dist2D(tipAspect, Point2D(prev2.tipNorm.x * aspectRatioWH, prev2.tipNorm.y)) / normUnitsPerMeter) / dt2
+                    val cTip = (dist2D(tipAspect, Point2D(prev2.tipNorm.x * safeAspect, prev2.tipNorm.y)) / normUnitsPerMeter) / dt2
                     rawWristMs = 0.52f * rawWristMs + 0.48f * cWrist
                     rawTipMs = 0.55f * rawTipMs + 0.45f * cTip
                 }
@@ -320,6 +312,7 @@ class SwingBiomechanicsEngine {
         val telemetry = FrameTelemetry(
             timestampMs = timestampMs,
             dtS = dtS,
+            imageAspectWH = safeAspect,
             isGlitch = isGlitch,
             clippedTop = clippedTop,
             isSimulated = isSimulated,
@@ -330,7 +323,7 @@ class SwingBiomechanicsEngine {
             domW = domW,
             domH = virtualDomH,
             nonS = nonS,
-            tipNorm = Point2D(tipAspect.x / aspectRatioWH, tipAspect.y),
+            tipNorm = Point2D(tipAspect.x / safeAspect, tipAspect.y),
             shoulderAxisX = if (hasAxis) sVecX / sVecLen else 0f,
             shoulderAxisY = if (hasAxis) sVecY / sVecLen else 0f,
             hasShoulderAxis = hasAxis,
@@ -354,9 +347,8 @@ class SwingBiomechanicsEngine {
         if (frameHistory.size >= 140) frameHistory.removeFirst()
         frameHistory.addLast(telemetry)
 
-        // 5. Swing State Machine
         var completed: SwingRecord? = null
-        var hint: String? = null
+        var hint: BilingualText? = null
 
         if (!isSimulated && timestampMs < armingUntilMs) {
             swingPhase = SwingPhase.WARMUP
@@ -400,7 +392,7 @@ class SwingBiomechanicsEngine {
             SwingPhase.FOLLOW_THROUGH -> {
                 activeSwingFrames.add(telemetry)
                 if (timestampMs >= followEndMs || activeSwingFrames.size > 105) {
-                    val res = evaluateCompletedSwing(strokeType, aspectRatioWH)
+                    val res = evaluateCompletedSwing(strokeType, safeAspect)
                     completed = res.first
                     hint = res.second
                     swingPhase = SwingPhase.IDLE
@@ -412,7 +404,7 @@ class SwingBiomechanicsEngine {
         return ProcessOutput(telemetry, swingPhase, completed, hint)
     }
 
-    private fun evaluateCompletedSwing(strokeType: StrokeType, aspectRatioWH: Float): Pair<SwingRecord?, String?> {
+    private fun evaluateCompletedSwing(strokeType: StrokeType, aspectRatioWH: Float): Pair<SwingRecord?, BilingualText?> {
         val clean = activeSwingFrames.filter { !it.isGlitch }
         val clippedAny = activeSwingFrames.any { it.clippedTop }
         activeSwingFrames.clear()
@@ -449,16 +441,16 @@ class SwingBiomechanicsEngine {
 
         if (!peakF.isSimulated) {
             if (wristPathM < 0.24f || tipChordM < 0.42f || peakF.wristSpeedKmh < 11.5f) {
-                return null to "动作幅度过小，已自动忽略手部微动"
+                return null to BilingualText("动作幅度过小，已自动忽略手部微动", "Micro-movement ignored — make a full swing")
             }
             if (strokeType == StrokeType.SMASH || strokeType == StrokeType.CLEAR) {
                 val lifted = minWristY < peakF.domS.y + 0.16f * armLen
                 val struckDown = (maxFollowY - minWristY) > 0.18f * armLen
                 if (!lifted || !struckDown) {
-                    return null to "未检测到高点举拍向下挥击轨迹，已过滤日常动作"
+                    return null to BilingualText("未检测到高点举拍向下挥击轨迹，已过滤日常动作", "Non-overhead motion filtered out")
                 }
             } else if (minWristY > peakF.domH.y) {
-                return null to "手腕低于髋部，已忽略非平抽挥拍动作"
+                return null to BilingualText("手腕低于髋部，已忽略非平抽挥拍动作", "Wrist below hip — non-drive motion ignored")
             }
         }
 
@@ -540,96 +532,218 @@ class SwingBiomechanicsEngine {
         }
         val swayMeters = (maxBodyX - minBodyX) / normUnitsPerMeter
 
-        // --- 5-Dimension 100-Point Scoring ---
+        // --- Bilingual 5-Dimension 100-Point Scoring ---
         val breakdown = mutableListOf<DimensionScore>()
-        val issues = mutableListOf<String>()
+        val issues = mutableListOf<BilingualText>()
 
         // 1. Prep (20)
         val s1: Int
-        val d1Desc: String
+        val d1Zh: String
+        val d1En: String
         if (strokeType == StrokeType.DRIVE) {
             val e = rangeScore(maxPrepShoulder, 42f, 115f, 18f, 150f, 10f)
             val f = rangeScore(minPrepElbow, 65f, 128f, 40f, 160f, 10f)
             s1 = (e + f).roundToInt().coerceIn(4, 20)
-            d1Desc = if (s1 >= 16) "平抽挡举拍紧凑，肘部支点稳定。" else "准备肘位偏低或引拍偏慢，注意身前立腕。"
+            if (s1 >= 16) {
+                d1Zh = "平抽挡举拍紧凑，肘部支点稳定。"
+                d1En = "Compact racket preparation with stable front elbow fulcrum."
+            } else {
+                d1Zh = "准备肘位偏低或引拍偏慢，注意身前立腕。"
+                d1En = "Elbow slightly low during prep — keep racket up in front of body."
+            }
         } else {
             val e = rangeScore(maxPrepShoulder, 88f, 175f, 42f, 180f, 10f)
             val f = rangeScore(minPrepElbow, 50f, 100f, 32f, 145f, 10f)
             s1 = (e + f).roundToInt().coerceIn(4, 20)
-            val notes = mutableListOf<String>()
+            val notesZh = mutableListOf<String>()
+            val notesEn = mutableListOf<String>()
             if (maxPrepShoulder < 82f) {
-                notes.add("蓄力抬肘仅 ${maxPrepShoulder.roundToInt()}°(塌肘)")
-                issues.add("准备架拍时存在塌肘，请将持拍手肘抬高至与肩同高")
-            } else notes.add("架拍抬肘 ${maxPrepShoulder.roundToInt()}° 到位")
+                notesZh.add("蓄力抬肘仅 ${maxPrepShoulder.roundToInt()}°(塌肘)")
+                notesEn.add("Low elbow lift ${maxPrepShoulder.roundToInt()}° (dropped elbow)")
+                issues.add(BilingualText(
+                    "准备架拍时存在塌肘，请将持拍手肘抬高至与肩同高",
+                    "Keep your hitting elbow up at shoulder height during preparation"
+                ))
+            } else {
+                notesZh.add("架拍抬肘 ${maxPrepShoulder.roundToInt()}° 到位")
+                notesEn.add("Solid elbow lift (${maxPrepShoulder.roundToInt()}°)")
+            }
             if (minPrepElbow > 112f) {
-                notes.add("引拍肘角 ${minPrepElbow.roundToInt()}°(折叠不足)")
-                issues.add("引拍小臂后倒折叠不够，需放松手腕向脑后自然倒拍蓄力")
-            } else notes.add("倒拍折叠 ${minPrepElbow.roundToInt()}° 充分")
-            d1Desc = notes.joinToString("；") + "。"
+                notesZh.add("引拍肘角 ${minPrepElbow.roundToInt()}°(折叠不足)")
+                notesEn.add("Insufficient forearm cocking (${minPrepElbow.roundToInt()}°)")
+                issues.add(BilingualText(
+                    "引拍小臂后倒折叠不够，需放松手腕向脑后自然倒拍蓄力",
+                    "Relax wrist and drop racket head deeper behind your back to load power"
+                ))
+            } else {
+                notesZh.add("倒拍折叠 ${minPrepElbow.roundToInt()}° 充分")
+                notesEn.add("Deep racket cocking (${minPrepElbow.roundToInt()}°)")
+            }
+            d1Zh = notesZh.joinToString("；") + "。"
+            d1En = notesEn.joinToString("; ") + "."
         }
-        breakdown.add(DimensionScore("prep", "1. 架拍与引拍蓄力", 20, s1,
-            "蓄力抬肘 ${maxPrepShoulder.roundToInt()}° | 最小肘角 ${minPrepElbow.roundToInt()}°", d1Desc))
+        breakdown.add(
+            DimensionScore(
+                key = "prep",
+                name = BilingualText("1. 架拍与引拍蓄力", "1. Prep & Racket Cocking"),
+                shortAxisLabel = BilingualText("架拍蓄力", "Prep"),
+                maxScore = 20,
+                score = s1,
+                metricsText = BilingualText(
+                    "蓄力抬肘 ${maxPrepShoulder.roundToInt()}° | 最小肘角 ${minPrepElbow.roundToInt()}°",
+                    "Shoulder Lift ${maxPrepShoulder.roundToInt()}° | Min Elbow ${minPrepElbow.roundToInt()}°"
+                ),
+                explanation = BilingualText(d1Zh, d1En)
+            )
+        )
 
-        // 2. Chain (20)
+        // 2. Kinetic Chain (20)
         val s2Turn = if (strokeType == StrokeType.DRIVE) rangeScore(effectiveTurnDeg, 10f, 55f, 0f, 85f, 8f)
         else rangeScore(effectiveTurnDeg, 28f, 95f, 5f, 115f, 9f)
         val s2Whip = rangeScore(whipGain, 1.62f, 5.0f, 1.08f, 6.5f, if (strokeType == StrokeType.DRIVE) 12f else 11f)
         val s2 = (s2Turn + s2Whip).roundToInt().coerceIn(4, 20)
-        val d2Desc = when {
-            s2 >= 16 -> "躯干转体充分(${effectiveTurnDeg.roundToInt()}°)，肩肘腕甩鞭增益达 ${"%.2f".format(whipGain)}x。"
+        val whipStr = "%.2f".format(Locale.US, whipGain)
+        val d2Pair: BilingualText = when {
+            s2 >= 16 -> BilingualText(
+                "躯干转体充分(${effectiveTurnDeg.roundToInt()}°)，肩肘腕甩鞭增益达 ${whipStr}x。",
+                "Strong torso rotation (${effectiveTurnDeg.roundToInt()}°) with ${whipStr}x kinetic whip gain."
+            )
             effectiveTurnDeg < 22f && strokeType != StrokeType.DRIVE -> {
-                issues.add("准备时侧身转体不足，建议非持拍肩对网侧身蹬转发力")
-                "转体仅约 ${effectiveTurnDeg.roundToInt()}°，偏正面纯手臂发力。"
+                issues.add(BilingualText(
+                    "准备时侧身转体不足，建议非持拍肩对网侧身蹬转发力",
+                    "Turn sideways more — point your non-racket shoulder toward the net"
+                ))
+                BilingualText(
+                    "转体仅约 ${effectiveTurnDeg.roundToInt()}°，偏正面纯手臂发力。",
+                    "Torso turn only ~${effectiveTurnDeg.roundToInt()}° — relying mostly on arm swing."
+                )
             }
             else -> {
-                issues.add("大小臂发力偏僵硬同步，体会大臂微制动甩动拍头的鞭打感")
-                "鞭打增益 ${"%.2f".format(whipGain)}x 偏低，存在同步抡臂。"
+                issues.add(BilingualText(
+                    "大小臂发力偏僵硬同步，体会大臂微制动甩动拍头的鞭打感",
+                    "Decelerate upper arm before impact to whip forearm & racket head faster"
+                ))
+                BilingualText(
+                    "鞭打增益 ${whipStr}x 偏低，存在同步抡臂。",
+                    "Low whip gain (${whipStr}x) — stiff arm swing without sequential snap."
+                )
             }
         }
-        breakdown.add(DimensionScore("chain", "2. 蹬转与鞭打发力链", 20, s2,
-            "3D转体 ~${effectiveTurnDeg.roundToInt()}° | 鞭打比 ${"%.2f".format(whipGain)}x", d2Desc))
+        breakdown.add(
+            DimensionScore(
+                key = "chain",
+                name = BilingualText("2. 蹬转与鞭打发力链", "2. Rotation & Kinetic Whip"),
+                shortAxisLabel = BilingualText("鞭打发力", "Chain"),
+                maxScore = 20,
+                score = s2,
+                metricsText = BilingualText(
+                    "3D转体 ~${effectiveTurnDeg.roundToInt()}° | 鞭打比 ${whipStr}x",
+                    "3D Turn ~${effectiveTurnDeg.roundToInt()}° | Whip Gain ${whipStr}x"
+                ),
+                explanation = d2Pair
+            )
+        )
 
-        // 3. Impact (25)
+        // 3. High Contact & Extension (25)
         val s3: Int
-        val d3Desc: String
+        val d3Pair: BilingualText
         if (strokeType == StrokeType.DRIVE) {
             val e = rangeScore(impactElbow, 128f, 170f, 88f, 180f, 14f)
             val h = rangeScore(impactHeightRatio, -0.18f, 0.48f, -0.6f, 0.88f, 11f)
             s3 = (e + h).roundToInt().coerceIn(5, 25)
-            d3Desc = if (s3 >= 20) "平抽身前击球点稳固，肘伸展 ${impactElbow.roundToInt()}°。" else "注意在身前更高点抢点发力。"
+            d3Pair = if (s3 >= 20) {
+                BilingualText(
+                    "平抽身前击球点稳固，肘伸展 ${impactElbow.roundToInt()}°。",
+                    "Crisp front contact zone with ${impactElbow.roundToInt()}° elbow extension."
+                )
+            } else {
+                BilingualText(
+                    "注意在身前更高点抢点发力。",
+                    "Intercept the shuttle earlier and higher in front of your body."
+                )
+            }
         } else {
             val e = rangeScore(impactElbow, 152f, 179f, 108f, 180f, 14f)
             val targetH = if (strokeType == StrokeType.CLEAR) 0.68f else 0.60f
             val h = rangeScore(impactHeightRatio, targetH, 1.12f, 0.12f, 1.30f, 11f)
             s3 = (e + h).roundToInt().coerceIn(5, 25)
-            val notes = mutableListOf<String>()
+            val notesZh = mutableListOf<String>()
+            val notesEn = mutableListOf<String>()
             if (impactElbow < 144f) {
-                notes.add("击球肘角仅 ${impactElbow.roundToInt()}°(屈肘缩手)")
-                issues.add("击球瞬间明显屈肘缩手，请向上方最高点充分伸直手臂迎球")
-            } else notes.add("击球手臂充分伸展(${impactElbow.roundToInt()}°)")
+                notesZh.add("击球肘角仅 ${impactElbow.roundToInt()}°(屈肘缩手)")
+                notesEn.add("Bent elbow at impact (${impactElbow.roundToInt()}°)")
+                issues.add(BilingualText(
+                    "击球瞬间明显屈肘缩手，请向上方最高点充分伸直手臂迎球",
+                    "Reach up and fully extend your arm at the highest overhead contact point"
+                ))
+            } else {
+                notesZh.add("击球手臂充分伸展(${impactElbow.roundToInt()}°)")
+                notesEn.add("Full arm extension (${impactElbow.roundToInt()}°)")
+            }
             if (impactHeightRatio < targetH - 0.12f) {
-                notes.add("击球点偏低(${(impactHeightRatio * 100).roundToInt()}%)")
-                issues.add("击球点偏低偏晚，请提前引拍抢头顶前上方高点")
-            } else notes.add("抢占头顶高击球点(${(impactHeightRatio * 100).roundToInt()}%)")
-            d3Desc = notes.joinToString("；") + "。"
+                notesZh.add("击球点偏低(${(impactHeightRatio * 100).roundToInt()}%)")
+                notesEn.add("Late/low contact (${(impactHeightRatio * 100).roundToInt()}%)")
+                issues.add(BilingualText(
+                    "击球点偏低偏晚，请提前引拍抢头顶前上方高点",
+                    "Contact point is low — prepare earlier to strike high in front of overhead"
+                ))
+            } else {
+                notesZh.add("抢占头顶高击球点(${(impactHeightRatio * 100).roundToInt()}%)")
+                notesEn.add("High overhead reach (${(impactHeightRatio * 100).roundToInt()}%)")
+            }
+            d3Pair = BilingualText(notesZh.joinToString("；") + "。", notesEn.joinToString("; ") + ".")
         }
-        breakdown.add(DimensionScore("impact", "3. 最高击球点与伸展度", 25, s3,
-            "击球肘角 ${impactElbow.roundToInt()}° | 肩上伸展比 ${(impactHeightRatio * 100).roundToInt()}%", d3Desc))
+        breakdown.add(
+            DimensionScore(
+                key = "impact",
+                name = BilingualText("3. 最高击球点与伸展度", "3. Contact Height & Reach"),
+                shortAxisLabel = BilingualText("高点伸展", "Impact"),
+                maxScore = 25,
+                score = s3,
+                metricsText = BilingualText(
+                    "击球肘角 ${impactElbow.roundToInt()}° | 肩上伸展比 ${(impactHeightRatio * 100).roundToInt()}%",
+                    "Impact Elbow ${impactElbow.roundToInt()}° | Reach ${(impactHeightRatio * 100).roundToInt()}%"
+                ),
+                explanation = d3Pair
+            )
+        )
 
-        // 4. Snap (20)
+        // 4. Pronation Snap (20)
         val s4Imp = rangeScore(impulseRatio, 2.05f, 6.2f, 1.18f, 8.0f, 12f)
         val s4Acc = rangeScore(maxAccel, 110f, 2600f, 25f, 3800f, 8f)
         val s4 = (s4Imp + s4Acc).roundToInt().coerceIn(4, 20)
-        val d4Desc = if (s4 >= 16) {
-            "引拍放松、触球瞬间内旋闪动爆发极佳(脉冲比 ${"%.2f".format(impulseRatio)}x)。"
+        val impStr = "%.2f".format(Locale.US, impulseRatio)
+        val d4Pair = if (s4 >= 16) {
+            BilingualText(
+                "引拍放松、触球瞬间内旋闪动爆发极佳(脉冲比 ${impStr}x)。",
+                "Explosive forearm pronation & grip snap at impact (impulse ${impStr}x)."
+            )
         } else {
-            issues.add("全程握拍偏紧发死力，练习引拍松握、触球瞬间小臂内旋抓紧闪动")
-            "脉冲比 ${"%.2f".format(impulseRatio)}x 偏匀速，缺少触球瞬间小臂内旋寸劲。"
+            issues.add(BilingualText(
+                "全程握拍偏紧发死力，练习引拍松握、触球瞬间小臂内旋抓紧闪动",
+                "Keep grip relaxed during swing, then pronate forearm & tighten fingers at impact"
+            ))
+            BilingualText(
+                "脉冲比 ${impStr}x 偏匀速，缺少触球瞬间小臂内旋寸劲。",
+                "Uniform speed (impulse ${impStr}x) — needs sharper forearm pronation snap."
+            )
         }
-        breakdown.add(DimensionScore("snap", "4. 内旋闪动加速爆发", 20, s4,
-            "闪动脉冲比 ${"%.2f".format(impulseRatio)}x | 峰值加速 ${maxAccel.roundToInt()} m/s²", d4Desc))
+        breakdown.add(
+            DimensionScore(
+                key = "snap",
+                name = BilingualText("4. 内旋闪动加速爆发", "4. Pronation Snap & Burst"),
+                shortAxisLabel = BilingualText("内旋爆发", "Snap"),
+                maxScore = 20,
+                score = s4,
+                metricsText = BilingualText(
+                    "闪动脉冲比 ${impStr}x | 峰值加速 ${maxAccel.roundToInt()} m/s²",
+                    "Snap Impulse ${impStr}x | Peak Accel ${maxAccel.roundToInt()} m/s²"
+                ),
+                explanation = d4Pair
+            )
+        )
 
-        // 5. Follow (15)
+        // 5. Follow-Through & Core Balance (15)
         val s5Follow = when {
             strokeType == StrokeType.DRIVE -> 8.5f
             crossedMidline && droppedBelowChest -> 9f
@@ -638,28 +752,58 @@ class SwingBiomechanicsEngine {
         }
         val s5Bal = rangeScore(swayMeters, 0f, 0.30f, 0f, 0.72f, 6f)
         val s5 = (s5Follow + s5Bal).roundToInt().coerceIn(3, 15)
-        val d5Desc = when {
-            s5Follow >= 8f && s5Bal >= 4.8f -> "顺势跨过身体中线自然卸力收拍，重心稳定。"
+        val d5Pair = when {
+            s5Follow >= 8f && s5Bal >= 4.8f -> BilingualText(
+                "顺势跨过身体中线自然卸力收拍，重心稳定。",
+                "Smooth cross-body follow-through with rock-solid core balance."
+            )
             s5Follow < 5f -> {
-                issues.add("击球后切忌半空急停刹车，让球拍顺惯性自然挥至非持拍侧腰腹卸力")
-                "击球后半空急停未随挥卸力，长期易伤肩袖与手腕！"
+                issues.add(BilingualText(
+                    "击球后切忌半空急停刹车，让球拍顺惯性自然挥至非持拍侧腰腹卸力",
+                    "Avoid braking mid-air after impact — let racket follow through across your waist"
+                ))
+                BilingualText(
+                    "击球后半空急停未随挥卸力，长期易伤肩袖与手腕！",
+                    "Abrupt stop after impact increases shoulder & wrist injury risk!"
+                )
             }
             s5Bal < 4.5f -> {
-                issues.add("挥拍时核心收紧，减少身体重心过度前冲晃动")
-                "重心水平偏移 ${(swayMeters * 100).roundToInt()}cm 偏大，注意核心稳定。"
+                issues.add(BilingualText(
+                    "挥拍时核心收紧，减少身体重心过度前冲晃动",
+                    "Engage core muscles to reduce lateral body sway (${(swayMeters * 100).roundToInt()} cm)"
+                ))
+                BilingualText(
+                    "重心水平偏移 ${(swayMeters * 100).roundToInt()}cm 偏大，注意核心稳定。",
+                    "Body sway ${(swayMeters * 100).roundToInt()}cm is high — stabilize core posture."
+                )
             }
-            else -> "已向下收拍缓冲，可进一步放松跨过身体中线。"
+            else -> BilingualText(
+                "已向下收拍缓冲，可进一步放松跨过身体中线。",
+                "Good downward deceleration; allow natural follow-through across body midline."
+            )
         }
-        breakdown.add(DimensionScore("follow", "5. 随挥卸力与重心稳定", 15, s5,
-            "跨中线随挥: ${if (crossedMidline) "已达成" else "未跨中线"} | 偏移 ${(swayMeters * 100).roundToInt()}cm", d5Desc))
+        breakdown.add(
+            DimensionScore(
+                key = "follow",
+                name = BilingualText("5. 随挥卸力与重心稳定", "5. Follow-Through & Balance"),
+                shortAxisLabel = BilingualText("随挥稳定", "Follow"),
+                maxScore = 15,
+                score = s5,
+                metricsText = BilingualText(
+                    "跨中线随挥: ${if (crossedMidline) "已达成" else "未跨中线"} | 偏移 ${(swayMeters * 100).roundToInt()}cm",
+                    "Cross-Midline: ${if (crossedMidline) "Yes" else "No"} | Sway ${(swayMeters * 100).roundToInt()}cm"
+                ),
+                explanation = d5Pair
+            )
+        )
 
         val totalScore = breakdown.sumOf { it.score }
         val (gradeLetter, gradeLabel) = when {
-            totalScore >= 90 -> "S" to "S级 · 专业示范水准"
-            totalScore >= 80 -> "A" to "A级 · 动作标准流畅"
-            totalScore >= 70 -> "B" to "B级 · 发力基本规范"
-            totalScore >= 60 -> "C" to "C级 · 局部动作待纠偏"
-            else -> "D" to "D级 · 发力链需重构"
+            totalScore >= 90 -> "S" to BilingualText("S级 · 专业示范水准", "Grade S · Pro Benchmark")
+            totalScore >= 80 -> "A" to BilingualText("A级 · 动作标准流畅", "Grade A · Clean Mechanics")
+            totalScore >= 70 -> "B" to BilingualText("B级 · 发力基本规范", "Grade B · Solid Club Form")
+            totalScore >= 60 -> "C" to BilingualText("C级 · 局部动作待纠偏", "Grade C · Needs Tuning")
+            else -> "D" to BilingualText("D级 · 发力链需重构", "Grade D · Rebuild Chain")
         }
 
         var cumMs = 0f
@@ -679,10 +823,14 @@ class SwingBiomechanicsEngine {
         }
 
         swingCounter++
-        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val nowDate = Date()
+        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(nowDate)
+        val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(nowDate)
+
         val record = SwingRecord(
             id = swingCounter,
             timeStr = timeStr,
+            dateStr = dateStr,
             strokeType = strokeType,
             peakSpeedKmh = (peakF.racketSpeedKmh * 10f).roundToInt() / 10f,
             peakSpeedMs = (peakF.racketSpeedMs * 10f).roundToInt() / 10f,
@@ -698,7 +846,10 @@ class SwingBiomechanicsEngine {
             curvePoints = curve
         )
 
-        val clipWarn = if (clippedAny) "⚠️ 挥拍最高点接近画面上边缘，建议手机后退半步或上仰角度" else null
+        val clipWarn = if (clippedAny) BilingualText(
+            "⚠️ 挥拍最高点接近画面上边缘，建议手机后退半步或略微上仰",
+            "⚠️ Racket neared top edge — step back slightly or tilt camera up"
+        ) else null
         return record to clipWarn
     }
 

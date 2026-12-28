@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import com.aerocourt.badminton.model.BilingualText
 import com.aerocourt.badminton.model.Point2D
 import com.aerocourt.badminton.model.Point3D
 import com.google.mediapipe.framework.image.BitmapImageBuilder
@@ -19,12 +20,13 @@ import kotlin.math.max
 
 class PoseLandmarkerHelper(
     private val context: Context,
-    private val onResult: (landmarks2D: List<Point2D>, world3D: List<Point3D>?, timestampMs: Long) -> Unit,
-    private val onStatusChange: (String) -> Unit
+    private val onResult: (landmarks2D: List<Point2D>, world3D: List<Point3D>?, timestampMs: Long, imageAspectWH: Float) -> Unit,
+    private val onStatusChange: (BilingualText) -> Unit
 ) {
     private var poseLandmarker: PoseLandmarker? = null
     private var lastTimestampMs: Long = 0L
     private var reusableBitmap: Bitmap? = null
+    @Volatile private var latestImageAspectWH: Float = 9f / 16f
 
     init {
         setupPoseLandmarker()
@@ -57,14 +59,24 @@ class PoseLandmarkerHelper(
 
                     poseLandmarker = PoseLandmarker.createFromOptions(context, options)
                     val tag = if (modelName.contains("full")) "Full" else "Lite"
-                    onStatusChange("AI 3D骨骼引擎就绪 ($tag · ${delegate.name})")
+                    onStatusChange(
+                        BilingualText(
+                            zh = "3D骨骼引擎就绪 ($tag · ${delegate.name}) · v2.1.0",
+                            en = "3D Pose Engine Ready ($tag · ${delegate.name}) · v2.1.0"
+                        )
+                    )
                     return
                 } catch (e: Exception) {
                     Log.w(TAG, "Init attempt failed ($modelName / $delegate): ${e.message}")
                 }
             }
         }
-        onStatusChange("⚠️ 未找到骨骼模型文件，请使用内置仿真或联网构建下载模型")
+        onStatusChange(
+            BilingualText(
+                zh = "⚠️ 未找到骨骼模型，可使用内置仿真体验",
+                en = "⚠️ Pose model missing — Built-in Demo ready"
+            )
+        )
     }
 
     fun detectLiveStream(imageProxy: ImageProxy, isFrontCamera: Boolean) {
@@ -93,9 +105,11 @@ class PoseLandmarkerHelper(
         }
 
         val rotatedBitmap = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+        if (rotatedBitmap.height > 0) {
+            latestImageAspectWH = rotatedBitmap.width.toFloat() / rotatedBitmap.height.toFloat()
+        }
         val mpImage = BitmapImageBuilder(rotatedBitmap).build()
 
-        // Ensure strictly monotonically increasing timestamp required by MediaPipe LIVE_STREAM
         val frameTs = max(lastTimestampMs + 1L, SystemClock.uptimeMillis())
         lastTimestampMs = frameTs
 
@@ -109,6 +123,8 @@ class PoseLandmarkerHelper(
     private fun returnLivestreamResult(result: PoseLandmarkerResult, input: MPImage) {
         val poses = result.landmarks()
         if (poses.isEmpty() || poses[0].size < 33) return
+
+        val aspect = if (input.height > 0) input.width.toFloat() / input.height.toFloat() else latestImageAspectWH
 
         val lm2D = poses[0].map { lm ->
             Point2D(
@@ -130,7 +146,7 @@ class PoseLandmarkerHelper(
             }
         } else null
 
-        onResult(lm2D, lm3D, result.timestampMs())
+        onResult(lm2D, lm3D, result.timestampMs(), aspect)
     }
 
     fun close() {

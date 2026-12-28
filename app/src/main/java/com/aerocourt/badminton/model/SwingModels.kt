@@ -1,22 +1,69 @@
 package com.aerocourt.badminton.model
 
-enum class StrokeType(val code: String, val displayName: String) {
-    SMASH("smash", "正手杀球"),
-    CLEAR("clear", "正手高远球"),
-    DRIVE("drive", "平抽快挡")
+import android.content.res.Resources
+import java.util.Locale
+
+const val APP_VERSION_NAME = "2.1.0"
+const val APP_VERSION_CODE = 3
+
+enum class AppLanguage(val code: String, val badgeLabel: String) {
+    ZH("zh", "中文"),
+    EN("en", "EN");
+
+    companion object {
+        fun fromSystemLocale(locale: Locale? = null): AppLanguage {
+            val target = locale ?: try {
+                val list = Resources.getSystem().configuration.locales
+                if (!list.isEmpty) list.get(0) else Locale.getDefault()
+            } catch (_: Exception) {
+                Locale.getDefault()
+            }
+            val lang = target.language.lowercase(Locale.ROOT)
+            return if (lang.startsWith("zh")) ZH else EN
+        }
+    }
 }
 
-enum class HandPreference(val displayName: String) {
-    AUTO("智能识别挥拍手"),
-    RIGHT("固定右手"),
-    LEFT("固定左手")
+enum class LanguageMode(val prefValue: String) {
+    AUTO("auto"),
+    ZH("zh"),
+    EN("en");
+
+    companion object {
+        fun fromPref(v: String?): LanguageMode = entries.firstOrNull { it.prefValue == v } ?: AUTO
+    }
 }
 
-enum class SwingPhase(val label: String) {
-    WARMUP("⏳ 正在锁定人体比例尺..."),
-    IDLE("● 待命监测中（请做完整挥拍）"),
-    SWINGING("⚡ 捕捉挥拍加速中..."),
-    FOLLOW_THROUGH("🎯 捕捉随挥卸力...")
+data class BilingualText(
+    val zh: String,
+    val en: String
+) {
+    fun get(lang: AppLanguage): String = if (lang == AppLanguage.ZH) zh else en
+}
+
+enum class StrokeType(val code: String, val label: BilingualText) {
+    SMASH("smash", BilingualText("正手杀球", "Smash")),
+    CLEAR("clear", BilingualText("正手高远球", "Clear")),
+    DRIVE("drive", BilingualText("平抽快挡", "Flat Drive"));
+
+    fun fullTitle(lang: AppLanguage): String = when (this) {
+        SMASH -> if (lang == AppLanguage.ZH) "正手杀球" else "Forehand Smash"
+        CLEAR -> if (lang == AppLanguage.ZH) "正手高远球" else "Forehand Clear"
+        DRIVE -> if (lang == AppLanguage.ZH) "平抽快挡" else "Flat Drive"
+    }
+}
+
+enum class HandPreference(val label: BilingualText) {
+    AUTO(BilingualText("智能识别挥拍手", "Auto Arm")),
+    RIGHT(BilingualText("固定右手", "Right Hand")),
+    LEFT(BilingualText("固定左手", "Left Hand"))
+}
+
+enum class SwingPhase(val label: BilingualText) {
+    WARMUP(BilingualText("⏳ 锁定人体比例尺...", "⏳ Locking Body Scale...")),
+    IDLE(BilingualText("● 待命监测中（请挥拍）", "● Ready (Swing Now)")),
+    SWINGING(BilingualText("⚡ 捕捉挥拍加速中...", "⚡ Capturing Swing...")),
+    FOLLOW_THROUGH(BilingualText("🎯 捕捉随挥卸力...", "🎯 Follow-Through..."))
 }
 
 data class Point2D(
@@ -42,11 +89,12 @@ data class TrailPoint(
 
 data class DimensionScore(
     val key: String,
-    val name: String,
+    val name: BilingualText,
+    val shortAxisLabel: BilingualText,
     val maxScore: Int,
     val score: Int,
-    val metricsText: String,
-    val explanation: String
+    val metricsText: BilingualText,
+    val explanation: BilingualText
 )
 
 data class CurveSample(
@@ -59,6 +107,7 @@ data class CurveSample(
 data class SwingRecord(
     val id: Int,
     val timeStr: String,
+    val dateStr: String,
     val strokeType: StrokeType,
     val peakSpeedKmh: Float,
     val peakSpeedMs: Float,
@@ -68,15 +117,16 @@ data class SwingRecord(
     val peakAccelMs2: Int,
     val totalScore: Int,
     val gradeLetter: String,
-    val gradeLabel: String,
+    val gradeLabel: BilingualText,
     val breakdown: List<DimensionScore>,
-    val issues: List<String>,
+    val issues: List<BilingualText>,
     val curvePoints: List<CurveSample>
 )
 
 data class FrameTelemetry(
     val timestampMs: Long,
     val dtS: Float,
+    val imageAspectWH: Float,
     val isGlitch: Boolean,
     val clippedTop: Boolean,
     val isSimulated: Boolean,
@@ -106,4 +156,13 @@ data class FrameTelemetry(
     val armLenNorm: Float,
     val bodyMidXNorm: Float,
     val bodyMidYNorm: Float
+)
+
+data class UpdateInfo(
+    val latestVersion: String,
+    val releaseTitle: String,
+    val releaseNotes: String,
+    val apkDownloadUrl: String,
+    val releasePageUrl: String,
+    val hasNewerVersion: Boolean
 )

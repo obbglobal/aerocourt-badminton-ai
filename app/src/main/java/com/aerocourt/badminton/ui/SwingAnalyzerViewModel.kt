@@ -3,12 +3,17 @@ package com.aerocourt.badminton.ui
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aerocourt.badminton.audio.CoachVoiceFeedback
 import com.aerocourt.badminton.engine.SwingBiomechanicsEngine
+import com.aerocourt.badminton.i18n.AppStrings
 import com.aerocourt.badminton.model.*
+import com.aerocourt.badminton.share.SocialPosterGenerator
+import com.aerocourt.badminton.update.AppUpdateChecker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,12 +21,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import kotlin.math.*
 
 data class UiState(
-    val engineStatus: String = "正在初始化骨骼视觉引擎...",
-    val isFrontCamera: Boolean = false, // Default to higher-FPS rear main/wide camera on phone!
+    val languageMode: LanguageMode = LanguageMode.AUTO,
+    val activeLanguage: AppLanguage = AppLanguage.fromSystemLocale(),
+    val engineStatus: BilingualText = BilingualText("正在初始化骨骼视觉引擎...", "Initializing 3D Pose Engine..."),
+    val isFrontCamera: Boolean = false,
+    val cameraStageExpanded: Boolean = false,
     val voiceEnabled: Boolean = true,
     val strokeType: StrokeType = StrokeType.SMASH,
     val handPref: HandPreference = HandPreference.AUTO,
@@ -35,19 +45,72 @@ data class UiState(
     val swings: List<SwingRecord> = emptyList(),
     val fastestSwing: SwingRecord? = null,
     val selectedSwing: SwingRecord? = null,
-    val transientHint: String? = null,
-    val isSimulating: Boolean = false
+    val transientHint: BilingualText? = null,
+    val isSimulating: Boolean = false,
+    val posterPreviewBitmap: Bitmap? = null,
+    val availableUpdate: UpdateInfo? = null,
+    val showUpdateDialog: Boolean = false
 )
 
 class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("aerocourt_prefs", Context.MODE_PRIVATE)
     private val engine = SwingBiomechanicsEngine()
     private val voice = CoachVoiceFeedback(application)
     private var simJob: Job? = null
 
-    private val _uiState = MutableStateFlow(UiState())
+    private val initialMode = LanguageMode.fromPref(prefs.getString("lang_mode", LanguageMode.AUTO.prefValue))
+    private val initialLang = resolveLanguage(initialMode, null)
+
+    private val _uiState = MutableStateFlow(
+        UiState(
+            languageMode = initialMode,
+            activeLanguage = initialLang
+        )
+    )
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
-    fun updateEngineStatus(status: String) {
+    init {
+        // Silent background check for updates on launch
+        checkForAppUpdate(manual = false)
+    }
+
+    private fun resolveLanguage(mode: LanguageMode, systemLocale: Locale?): AppLanguage = when (mode) {
+        LanguageMode.ZH -> AppLanguage.ZH
+        LanguageMode.EN -> AppLanguage.EN
+        LanguageMode.AUTO -> AppLanguage.fromSystemLocale(systemLocale)
+    }
+
+    fun onSystemLocaleChanged(systemLocale: Locale) {
+        _uiState.update { cur ->
+            if (cur.languageMode == LanguageMode.AUTO) {
+                cur.copy(activeLanguage = AppLanguage.fromSystemLocale(systemLocale))
+            } else {
+                cur
+            }
+        }
+    }
+
+    fun setLanguageMode(mode: LanguageMode, currentSystemLocale: Locale? = null) {
+        prefs.edit().putString("lang_mode", mode.prefValue).apply()
+        val resolved = resolveLanguage(mode, currentSystemLocale)
+        val msg = when (mode) {
+            LanguageMode.ZH -> BilingualText("已切换为中文界面与中文语音播报", "Switched to Chinese")
+            LanguageMode.EN -> BilingualText("Switched to English UI & Voice", "Switched to English UI & Voice")
+            LanguageMode.AUTO -> BilingualText(
+                "已恢复跟随系统语言（当前：中文）",
+                "Following OS system language (English)"
+            )
+        }
+        _uiState.update {
+            it.copy(
+                languageMode = mode,
+                activeLanguage = resolved,
+                transientHint = msg
+            )
+        }
+    }
+
+    fun updateEngineStatus(status: BilingualText) {
         _uiState.update { it.copy(engineStatus = status) }
     }
 
@@ -59,9 +122,16 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
                 isFrontCamera = !it.isFrontCamera,
                 trail = emptyList(),
                 currentFrame = null,
-                transientHint = "已切换摄像头，正在重新锁定人体比例尺..."
+                transientHint = BilingualText(
+                    "已切换摄像头，正在重新锁定人体比例尺...",
+                    "Camera switched — re-locking body scale..."
+                )
             )
         }
+    }
+
+    fun toggleCameraStageExpanded() {
+        _uiState.update { it.copy(cameraStageExpanded = !it.cameraStageExpanded) }
     }
 
     fun toggleVoice() {
@@ -72,18 +142,16 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         _uiState.update { it.copy(strokeType = type) }
     }
 
-    fun setHandPref(pref: HandPreference) {
-        _uiState.update { it.copy(handPref = pref) }
-    }
-
-    fun setHeightCm(h: Float) {
-        engine.triggerRecalibration(System.currentTimeMillis())
-        _uiState.update { it.copy(userHeightCm = h.coerceIn(120f, 225f)) }
-    }
-
     fun recalibrate() {
         engine.triggerRecalibration(System.currentTimeMillis())
-        _uiState.update { it.copy(transientHint = "✅ 已重新触发空间比例尺标定，请自然站立 1 秒") }
+        _uiState.update {
+            it.copy(
+                transientHint = BilingualText(
+                    "✅ 已重新触发空间比例尺标定，请自然站立 1 秒",
+                    "✅ Scale recalibration started — stand naturally for 1s"
+                )
+            )
+        }
     }
 
     fun selectSwing(record: SwingRecord) {
@@ -91,7 +159,14 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun clearHistory() {
-        _uiState.update { it.copy(swings = emptyList(), fastestSwing = null, selectedSwing = null) }
+        _uiState.update {
+            it.copy(
+                swings = emptyList(),
+                fastestSwing = null,
+                selectedSwing = null,
+                posterPreviewBitmap = null
+            )
+        }
     }
 
     fun onLivePoseDetected(
@@ -132,7 +207,7 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         val newSwing = out.completedSwing
         if (newSwing != null) {
             val isNewMax = st.fastestSwing == null || newSwing.peakSpeedKmh > st.fastestSwing.peakSpeedKmh
-            voice.announceSwing(newSwing, isNewMax, st.voiceEnabled)
+            voice.announceSwing(newSwing, isNewMax, st.voiceEnabled, st.activeLanguage)
             _uiState.update { cur ->
                 cur.copy(
                     phase = out.phase,
@@ -158,11 +233,19 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    // Built-in Physics Archetype Simulator (works even on Emulator or without camera!)
     fun runBuiltInDemo(preset: String) {
         simJob?.cancel()
         simJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSimulating = true, trail = emptyList(), transientHint = "正在运行 AI 标准/业余挥拍仿真...") }
+            _uiState.update {
+                it.copy(
+                    isSimulating = true,
+                    trail = emptyList(),
+                    transientHint = BilingualText(
+                        "正在运行 AI 挥拍生物力学仿真...",
+                        "Running AI swing biomechanics simulation..."
+                    )
+                )
+            }
             var simClockMs = System.currentTimeMillis()
             engine.reset(resetScale = true, warmupMs = 0L, nowMs = simClockMs)
 
@@ -174,7 +257,15 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
                 processFrameInternal(lm, null, simClockMs, aspectRatioWH = 9f / 16f, isSimulated = true)
                 delay(16L)
             }
-            _uiState.update { it.copy(isSimulating = false, transientHint = "仿真演示完成，可查看下方 100 分诊断报告") }
+            _uiState.update {
+                it.copy(
+                    isSimulating = false,
+                    transientHint = BilingualText(
+                        "仿真完成！可点击「晒图转发社交媒体」生成水印战报",
+                        "Simulation complete! Tap 'Share Result Image' to share your card"
+                    )
+                )
+            }
         }
     }
 
@@ -262,17 +353,74 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         return out
     }
 
+    // Social Media Poster Preview & Direct Share
+    fun openSocialPosterPreview() {
+        val st = _uiState.value
+        val target = st.selectedSwing ?: st.fastestSwing
+        if (target == null) {
+            _uiState.update {
+                it.copy(
+                    transientHint = BilingualText(
+                        AppStrings.noSwingToShareHint(AppLanguage.ZH),
+                        AppStrings.noSwingToShareHint(AppLanguage.EN)
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.Default) {
+                SocialPosterGenerator.renderTrainingPoster(
+                    record = target,
+                    fastestSwing = st.fastestSwing,
+                    totalSessionSwings = st.swings.size,
+                    lang = st.activeLanguage
+                )
+            }
+            _uiState.update { it.copy(posterPreviewBitmap = bmp) }
+        }
+    }
+
+    fun dismissPosterPreview() {
+        _uiState.update { it.copy(posterPreviewBitmap = null) }
+    }
+
+    fun confirmSharePoster(context: Context) {
+        val st = _uiState.value
+        val target = st.selectedSwing ?: st.fastestSwing ?: return
+        viewModelScope.launch {
+            val bmp = st.posterPreviewBitmap ?: withContext(Dispatchers.Default) {
+                SocialPosterGenerator.renderTrainingPoster(
+                    record = target,
+                    fastestSwing = st.fastestSwing,
+                    totalSessionSwings = st.swings.size,
+                    lang = st.activeLanguage
+                )
+            }
+            SocialPosterGenerator.sharePosterToSocialMedia(context, bmp, target, st.activeLanguage)
+        }
+    }
+
+    // Bilingual CSV Export
     fun shareCsvReport(context: Context) {
-        val list = _uiState.value.swings
+        val st = _uiState.value
+        val list = st.swings
         if (list.isEmpty()) return
+        val lang = st.activeLanguage
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "AeroCourt_Swing_Report.csv")
+        val file = File(dir, "AeroCourt_Swing_Report_v210.csv")
         val sb = StringBuilder("\uFEFF")
-        sb.appendLine("拍序,时间,技术类型,拍头峰值速度(km/h),理论球速(km/h),手腕速度(km/h),鞭打增益,总分(100分),等级,架拍(20),发力链(20),高点伸展(25),闪动爆发(20),随挥稳定(15),诊断建议")
+        if (lang == AppLanguage.ZH) {
+            sb.appendLine("拍序,时间,技术类型,拍头峰值速度(km/h),理论球速(km/h),手腕速度(km/h),鞭打增益,总分(100分),等级,架拍(20),发力链(20),高点伸展(25),闪动爆发(20),随挥稳定(15),诊断建议")
+        } else {
+            sb.appendLine("Swing#,Time,Stroke,PeakRacketSpeed(km/h),EstShuttle(km/h),WristSpeed(km/h),WhipGain,TotalScore(100),Grade,Prep(20),Chain(20),Impact(25),Snap(20),Follow(15),CoachAdvice")
+        }
         for (sw in list.reversed()) {
             val scores = sw.breakdown.joinToString(",") { it.score.toString() }
-            val advice = (if (sw.issues.isEmpty()) "动作标准" else sw.issues.joinToString("；")).replace("\"", "\"\"")
-            sb.appendLine("${sw.id},${sw.timeStr},${sw.strokeType.displayName},${sw.peakSpeedKmh},${sw.estShuttleKmh},${sw.wristSpeedKmh},${sw.whipGain},${sw.totalScore},${sw.gradeLetter},$scores,\"$advice\"")
+            val defaultOk = if (lang == AppLanguage.ZH) "动作标准" else "Pro Mechanics"
+            val sep = if (lang == AppLanguage.ZH) "；" else "; "
+            val advice = (if (sw.issues.isEmpty()) defaultOk else sw.issues.joinToString(sep) { it.get(lang) }).replace("\"", "\"\"")
+            sb.appendLine("${sw.id},${sw.timeStr},${sw.strokeType.fullTitle(lang)},${sw.peakSpeedKmh},${sw.estShuttleKmh},${sw.wristSpeedKmh},${sw.whipGain},${sw.totalScore},${sw.gradeLetter},$scores,\"$advice\"")
         }
         file.writeText(sb.toString(), Charsets.UTF_8)
 
@@ -282,7 +430,61 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "导出羽毛球挥拍测速与评分报告"))
+        val title = if (lang == AppLanguage.ZH) "导出羽毛球挥拍测速与评分报告" else "Export AeroCourt Swing CSV Report"
+        context.startActivity(Intent.createChooser(intent, title))
+    }
+
+    // In-App Auto-Update Check
+    fun checkForAppUpdate(manual: Boolean) {
+        viewModelScope.launch {
+            val info = AppUpdateChecker.checkLatestRelease()
+            if (info == null) {
+                if (manual) {
+                    _uiState.update {
+                        it.copy(
+                            transientHint = BilingualText(
+                                AppStrings.updateCheckFailed(AppLanguage.ZH),
+                                AppStrings.updateCheckFailed(AppLanguage.EN)
+                            )
+                        )
+                    }
+                }
+                return@launch
+            }
+            if (info.hasNewerVersion) {
+                _uiState.update { it.copy(availableUpdate = info, showUpdateDialog = true) }
+            } else if (manual) {
+                _uiState.update {
+                    it.copy(
+                        availableUpdate = info,
+                        transientHint = BilingualText(
+                            AppStrings.updateCurrentLatest(AppLanguage.ZH, APP_VERSION_NAME),
+                            AppStrings.updateCurrentLatest(AppLanguage.EN, APP_VERSION_NAME)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun downloadUpdateNow(context: Context) {
+        val info = _uiState.value.availableUpdate ?: return
+        val enqueued = AppUpdateChecker.startApkDownload(context, info)
+        _uiState.update {
+            it.copy(
+                showUpdateDialog = false,
+                transientHint = if (enqueued) {
+                    BilingualText(
+                        AppStrings.updateDownloadingHint(AppLanguage.ZH, info.latestVersion),
+                        AppStrings.updateDownloadingHint(AppLanguage.EN, info.latestVersion)
+                    )
+                } else null
+            )
+        }
     }
 
     override fun onCleared() {
