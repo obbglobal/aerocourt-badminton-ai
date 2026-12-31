@@ -39,6 +39,7 @@ import com.aerocourt.badminton.i18n.AppStrings
 import com.aerocourt.badminton.model.*
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 private val BgDark = Color(0xFF090E1A)
@@ -47,6 +48,7 @@ private val PanelAlt = Color(0xFF172136)
 private val Emerald = Color(0xFF10B981)
 private val Cyan = Color(0xFF06B6D4)
 private val Gold = Color(0xFFF59E0B)
+private val LimeVolt = Color(0xFFA3E635)
 private val TextMain = Color(0xFFF1F5F9)
 private val TextSub = Color(0xFF94A3B8)
 
@@ -62,7 +64,6 @@ fun AeroCourtScreen(
     val configuration = LocalConfiguration.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Automatically track OS system language whenever in AUTO mode!
     val currentSystemLocale = remember(configuration) {
         val locales = configuration.locales
         if (!locales.isEmpty) locales.get(0) else Locale.getDefault()
@@ -82,6 +83,9 @@ fun AeroCourtScreen(
     val landmarkerHelper = remember {
         PoseLandmarkerHelper(
             context = context,
+            onBitmapFrame = { bmp, ts ->
+                viewModel.onCameraBitmapFrame(bmp, ts)
+            },
             onResult = { lm2D, world3D, ts, imgAspectWH ->
                 viewModel.onLivePoseDetected(lm2D, world3D, ts, imgAspectWH)
             },
@@ -137,7 +141,7 @@ fun AeroCourtScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(PanelDark)
-                    .border(1.dp, Emerald.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                    .border(1.dp, LimeVolt.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
                     .padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -150,7 +154,7 @@ fun AeroCourtScreen(
                 )
                 Image(
                     bitmap = bmp.asImageBitmap(),
-                    contentDescription = "AeroCourt Share Poster",
+                    contentDescription = "AeroCourt V3 Poster",
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
@@ -170,12 +174,12 @@ fun AeroCourtScreen(
                     }
                     Button(
                         onClick = { viewModel.confirmSharePoster(context) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald),
+                        colors = ButtonDefaults.buttonColors(containerColor = LimeVolt),
                         modifier = Modifier.weight(0.62f)
                     ) {
                         Text(
                             AppStrings.shareNowBtn(lang),
-                            color = Color(0xFF04130E),
+                            color = Color(0xFF0A1A03),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -232,7 +236,6 @@ fun AeroCourtScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 1. Adaptive Top Bar with Manual/Auto Language Selector & Quick Actions
         AdaptiveTopBar(
             state = state,
             lang = lang,
@@ -244,7 +247,6 @@ fun AeroCourtScreen(
         )
 
         if (isWideCockpit) {
-            // Landscape / Tablet / Unfolded Foldable: Side-by-Side 2-Pane Cockpit
             Row(modifier = Modifier.fillMaxSize()) {
                 CameraStageBox(
                     state = state,
@@ -254,9 +256,7 @@ fun AeroCourtScreen(
                     previewView = previewView,
                     showExpandToggle = false,
                     onToggleExpand = viewModel::toggleCameraStageExpanded,
-                    modifier = Modifier
-                        .weight(0.50f)
-                        .fillMaxHeight()
+                    modifier = Modifier.weight(0.50f).fillMaxHeight()
                 )
                 AnalyticsDashboardPane(
                     state = state,
@@ -264,17 +264,14 @@ fun AeroCourtScreen(
                     isCompact = false,
                     context = context,
                     viewModel = viewModel,
-                    modifier = Modifier
-                        .weight(0.50f)
-                        .fillMaxHeight()
+                    modifier = Modifier.weight(0.50f).fillMaxHeight()
                 )
             }
         } else {
-            // Portrait Phone (Compact / Standard / Large)
             val camWeight = when {
-                state.cameraStageExpanded -> 0.58f
-                isCompactPhone -> 0.37f
-                else -> 0.42f
+                state.cameraStageExpanded -> 0.56f
+                isCompactPhone -> 0.36f
+                else -> 0.41f
             }
             CameraStageBox(
                 state = state,
@@ -284,9 +281,7 @@ fun AeroCourtScreen(
                 previewView = previewView,
                 showExpandToggle = true,
                 onToggleExpand = viewModel::toggleCameraStageExpanded,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(camWeight)
+                modifier = Modifier.fillMaxWidth().weight(camWeight)
             )
             AnalyticsDashboardPane(
                 state = state,
@@ -294,9 +289,7 @@ fun AeroCourtScreen(
                 isCompact = isCompactPhone,
                 context = context,
                 viewModel = viewModel,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f - camWeight)
+                modifier = Modifier.fillMaxWidth().weight(1f - camWeight)
             )
         }
     }
@@ -325,7 +318,7 @@ private fun AdaptiveTopBar(
                 Text(
                     text = AppStrings.appTitle(lang),
                     color = TextMain,
-                    fontSize = if (isCompact) 14.5.sp else 16.sp,
+                    fontSize = if (isCompact) 14.sp else 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -333,13 +326,13 @@ private fun AdaptiveTopBar(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(5.dp))
-                        .background(Cyan.copy(alpha = 0.16f))
+                        .background(LimeVolt.copy(alpha = 0.18f))
                         .clickable(onClick = onCheckUpdate)
                         .padding(horizontal = 5.dp, vertical = 1.5.dp)
                 ) {
                     Text(
                         text = if (state.availableUpdate?.hasNewerVersion == true) "v$APP_VERSION_NAME ●" else "v$APP_VERSION_NAME",
-                        color = Cyan,
+                        color = LimeVolt,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -349,7 +342,7 @@ private fun AdaptiveTopBar(
             Text(
                 text = state.engineStatus.get(lang),
                 color = Emerald,
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -360,7 +353,6 @@ private fun AdaptiveTopBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Segmented Language Switcher: 中文 | EN | Auto
             LanguageSegmentedControl(
                 languageMode = state.languageMode,
                 activeLanguage = lang,
@@ -398,25 +390,10 @@ private fun LanguageSegmentedControl(
         val enSelected = activeLanguage == AppLanguage.EN
         val isAuto = languageMode == LanguageMode.AUTO
 
-        LangPillOption(
-            text = "中文",
-            highlighted = zhSelected,
-            subDot = isAuto && zhSelected,
-            onClick = { onSelect(LanguageMode.ZH) }
-        )
-        LangPillOption(
-            text = "EN",
-            highlighted = enSelected,
-            subDot = isAuto && enSelected,
-            onClick = { onSelect(LanguageMode.EN) }
-        )
+        LangPillOption("中文", zhSelected, isAuto && zhSelected) { onSelect(LanguageMode.ZH) }
+        LangPillOption("EN", enSelected, isAuto && enSelected) { onSelect(LanguageMode.EN) }
         if (!isAuto) {
-            LangPillOption(
-                text = AppStrings.autoLangTag(activeLanguage),
-                highlighted = false,
-                subDot = false,
-                onClick = { onSelect(LanguageMode.AUTO) }
-            )
+            LangPillOption(AppStrings.autoLangTag(activeLanguage), false, false) { onSelect(LanguageMode.AUTO) }
         }
     }
 }
@@ -474,10 +451,11 @@ private fun CameraStageBox(
         SkeletonAndTrajectoryOverlay(
             frame = state.currentFrame,
             trail = state.trail,
+            shuttleTrail = state.shuttleTrail,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top HUD Overlay
+        // Top HUD Overlay: Left Status + Right Dual Speed Radar (Shuttle + Racket)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -487,7 +465,7 @@ private fun CameraStageBox(
             verticalAlignment = Alignment.Top
         ) {
             Column(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                modifier = Modifier.weight(1f).padding(end = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Box(
@@ -499,7 +477,7 @@ private fun CameraStageBox(
                     Text(
                         "${state.phase.label.get(lang)} · ${state.fps} FPS",
                         color = TextMain,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -515,7 +493,7 @@ private fun CameraStageBox(
                         Text(
                             AppStrings.hudAngles(lang, f.elbowDeg.roundToInt(), f.shoulderDeg.roundToInt(), f.resolvedArmRight),
                             color = Cyan,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace
                         )
                     }
@@ -527,28 +505,50 @@ private fun CameraStageBox(
                             .background(Color(0xD978350F))
                             .padding(horizontal = 8.dp, vertical = 3.5.dp)
                     ) {
-                        Text(hint.get(lang), color = Color(0xFFFEF3C7), fontSize = 10.5.sp, maxLines = 2)
+                        Text(hint.get(lang), color = Color(0xFFFEF3C7), fontSize = 10.sp, maxLines = 2)
                     }
                 }
             }
 
-            // Live Speed Badge
+            // Dual Live Speed Badges: Shuttle Speed (Lime-Volt) + Racket Speed (Cyan)
             Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xD9090E1A))
-                    .border(1.dp, Cyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                Text(AppStrings.liveTipSpeed(lang), color = TextSub, fontSize = 9.5.sp)
-                Text(
-                    "${"%.1f".format(Locale.US, state.currentFrame?.racketSpeedKmh ?: 0f)} km/h",
-                    color = Cyan,
-                    fontSize = 17.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace
-                )
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xDE090E1A))
+                        .border(1.dp, LimeVolt.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(AppStrings.liveShuttleSpeed(lang), color = Color(0xFFBEF264), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${"%.1f".format(Locale.US, state.liveShuttleKmh)} km/h",
+                        color = LimeVolt,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xD9090E1A))
+                        .border(1.dp, Cyan.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(AppStrings.liveTipSpeed(lang), color = TextSub, fontSize = 9.sp)
+                    Text(
+                        "${"%.1f".format(Locale.US, state.currentFrame?.racketSpeedKmh ?: 0f)} km/h",
+                        color = Cyan,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
         }
 
@@ -578,15 +578,15 @@ private fun AnalyticsDashboardPane(
     viewModel: SwingAnalyzerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val kpiFontSize = if (isCompact) 22.sp else 27.sp
-    val radarSize = if (isCompact) 96.dp else 115.dp
+    val kpiFontSize = if (isCompact) 21.sp else 25.sp
+    val radarSize = if (isCompact) 94.dp else 112.dp
 
     LazyColumn(
         modifier = modifier.padding(horizontal = if (isCompact) 9.dp else 12.dp),
         contentPadding = PaddingValues(vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        // Horizontally scrollable Stroke Selector + Calibrate + Update Check (never clips on any screen!)
+        // Horizontally scrollable Stroke Selector + Shuttle Color Filter + Calibrate + Update
         item {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -600,6 +600,11 @@ private fun AnalyticsDashboardPane(
                         onClick = { viewModel.setStrokeType(st) }
                     )
                 }
+                SmallActionChip(
+                    label = state.shuttleColorMode.label.get(lang),
+                    active = true,
+                    onClick = viewModel::cycleShuttleColorMode
+                )
                 SmallActionChip(label = AppStrings.recalibrateBtn(lang), active = false, onClick = viewModel::recalibrate)
                 SmallActionChip(
                     label = AppStrings.checkUpdate(lang),
@@ -609,7 +614,7 @@ private fun AnalyticsDashboardPane(
             }
         }
 
-        // Demo Simulation + Prominent Social Media Share Strip
+        // V3 Ballistic Simulation + Social Share Strip
         item {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -628,96 +633,184 @@ private fun AnalyticsDashboardPane(
             }
         }
 
-        // Dual Primary KPI Cards: MAX SPEED & 100-POINT SCORE
+        // 2x2 V3 Telemetry KPI Grid: Max Shuttle Speed | Max Racket Speed | 100-Pt Score | Current Shot
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(PanelDark)
-                        .border(1.dp, Gold.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                        .padding(if (isCompact) 10.dp else 12.dp)
-                ) {
-                    Text(
-                        AppStrings.maxSpeedCardTitle(lang),
-                        color = TextSub,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
+            val bestShuttleVal = max(state.fastestShuttle?.shuttleSpeedKmh ?: 0f, state.standaloneMaxShuttleKmh)
+            val bestShuttleMeasured: Boolean? = state.fastestShuttle?.shuttleMeasured
+                ?: if (state.standaloneMaxShuttleKmh > 0f) true else null
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // KPI 1: MAX SHUTTLE SPEED
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PanelDark)
+                            .border(1.dp, LimeVolt.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                            .padding(if (isCompact) 9.dp else 11.dp)
+                    ) {
                         Text(
-                            "%.1f".format(Locale.US, state.fastestSwing?.peakSpeedKmh ?: 0f),
-                            color = Gold,
-                            fontSize = kpiFontSize,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace
+                            AppStrings.maxShuttleCardTitle(lang),
+                            color = Color(0xFFBEF264),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("km/h", color = TextSub, fontSize = 11.5.sp)
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                "%.1f".format(Locale.US, bestShuttleVal),
+                                color = LimeVolt,
+                                fontSize = kpiFontSize,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("km/h", color = TextSub, fontSize = 11.sp)
+                        }
+                        Text(
+                            AppStrings.shuttleModeBadge(lang, bestShuttleMeasured),
+                            color = if (bestShuttleMeasured == true) LimeVolt else Cyan,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        AppStrings.estShuttle(lang, state.fastestSwing?.estShuttleKmh),
-                        color = TextSub,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                    // KPI 2: MAX RACKET SPEED
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PanelDark)
+                            .border(1.dp, Gold.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(if (isCompact) 9.dp else 11.dp)
+                    ) {
+                        Text(
+                            AppStrings.maxSpeedCardTitle(lang),
+                            color = TextSub,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                "%.1f".format(Locale.US, state.fastestSwing?.peakSpeedKmh ?: 0f),
+                                color = Gold,
+                                fontSize = kpiFontSize,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("km/h", color = TextSub, fontSize = 11.sp)
+                        }
+                        Text(
+                            AppStrings.smashFactorSub(lang, state.selectedSwing?.smashFactor, state.selectedSwing?.peakSpeedKmh),
+                            color = TextSub,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 val sel = state.selectedSwing
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(PanelDark)
-                        .border(1.dp, Emerald.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                        .padding(if (isCompact) 10.dp else 12.dp)
-                ) {
-                    Text(
-                        AppStrings.scoreCardTitle(lang),
-                        color = TextSub,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // KPI 3: 100-PT RATIONALITY SCORE
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PanelDark)
+                            .border(1.dp, Emerald.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(if (isCompact) 9.dp else 11.dp)
+                    ) {
                         Text(
-                            sel?.totalScore?.toString() ?: "--",
-                            color = Emerald,
-                            fontSize = kpiFontSize,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace
+                            AppStrings.scoreCardTitle(lang),
+                            color = TextSub,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(AppStrings.scoreUnit(lang), color = TextSub, fontSize = 11.5.sp)
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                sel?.totalScore?.toString() ?: "--",
+                                color = Emerald,
+                                fontSize = kpiFontSize,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(AppStrings.scoreUnit(lang), color = TextSub, fontSize = 11.sp)
+                        }
+                        Text(
+                            sel?.gradeLabel?.get(lang) ?: AppStrings.scoreSubtitleEmpty(lang),
+                            color = Emerald,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        sel?.let { "${it.gradeLabel.get(lang)} · ${it.peakSpeedKmh} km/h" } ?: AppStrings.scoreSubtitleEmpty(lang),
-                        color = Emerald,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                    // KPI 4: CURRENT SHOT SHUTTLE & WHIP
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PanelDark)
+                            .border(1.dp, Cyan.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .padding(if (isCompact) 9.dp else 11.dp)
+                    ) {
+                        Text(
+                            AppStrings.curShotCardTitle(lang),
+                            color = TextSub,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                "%.1f".format(Locale.US, sel?.shuttleSpeedKmh ?: 0f),
+                                color = Cyan,
+                                fontSize = kpiFontSize,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("km/h", color = TextSub, fontSize = 11.sp)
+                        }
+                        Text(
+                            sel?.let {
+                                if (lang == AppLanguage.ZH) "手腕 ${it.wristSpeedKmh} · 鞭打 ${it.whipGain}x"
+                                else "Wrist ${it.wristSpeedKmh} · Whip ${it.whipGain}x"
+                            } ?: (if (lang == AppLanguage.ZH) "共 ${state.swings.size} 拍" else "${state.swings.size} Shots"),
+                            color = TextSub,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
         // Selected Swing Analytics + Share Poster CTA + 5-Dimension Breakdown
         state.selectedSwing?.let { sw ->
-            // Prominent Full-Width Social Share Banner Button
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Emerald.copy(alpha = 0.16f))
-                        .border(1.dp, Emerald.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                        .background(LimeVolt.copy(alpha = 0.14f))
+                        .border(1.dp, LimeVolt.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
                         .clickable { viewModel.openSocialPosterPreview() }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -726,18 +819,18 @@ private fun AnalyticsDashboardPane(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = AppStrings.sharePosterBtn(lang),
-                            color = Emerald,
+                            color = LimeVolt,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (lang == AppLanguage.ZH) "自动生成带 AeroCourt 官方水印的高清训练战报图片"
-                            else "Generate HD training poster with AeroCourt watermark for social media",
+                            text = if (lang == AppLanguage.ZH) "生成包含球速、拍速与 100 分雷达图的 AeroCourt 水印海报"
+                            else "Generate HD poster with Shuttle Speed, Racket Speed & AeroCourt watermark",
                             color = TextSub,
                             fontSize = 11.sp
                         )
                     }
-                    Text("➔", color = Emerald, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("➔", color = LimeVolt, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -750,15 +843,15 @@ private fun AnalyticsDashboardPane(
                         .padding(12.dp)
                 ) {
                     Text(
-                        AppStrings.curveTitle(lang, sw.id, sw.peakSpeedKmh, sw.wristSpeedKmh),
+                        AppStrings.curveTitle(lang, sw.id, sw.shuttleSpeedKmh, sw.peakSpeedKmh),
                         color = TextMain,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(8.dp))
                     VelocityWaveformChart(
                         samples = sw.curvePoints,
-                        modifier = Modifier.fillMaxWidth().height(if (isCompact) 95.dp else 112.dp)
+                        modifier = Modifier.fillMaxWidth().height(if (isCompact) 96.dp else 114.dp)
                     )
                 }
             }
@@ -840,7 +933,7 @@ private fun AnalyticsDashboardPane(
             }
         }
 
-        // Session History List
+        // Session History List (Shows Shuttle Speed + Racket Speed + Score!)
         if (state.swings.isNotEmpty()) {
             item {
                 Row(
@@ -858,34 +951,41 @@ private fun AnalyticsDashboardPane(
                 }
             }
             items(state.swings) { rec ->
-                val isMax = state.fastestSwing?.id == rec.id
+                val isMax = state.fastestShuttle?.id == rec.id
+                val modeIcon = if (rec.shuttleMeasured) "🎯" else "📐"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isMax) Color(0x24F59E0B) else PanelDark)
+                        .background(if (isMax) Color(0x22A3E635) else PanelDark)
                         .clickable { viewModel.selectSwing(rec) }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         "#${rec.id} ${if (isMax) "🏆" else ""} ${rec.strokeType.label.get(lang)}",
                         color = TextMain,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "${rec.peakSpeedKmh} km/h",
-                        color = if (isMax) Gold else Cyan,
-                        fontSize = 12.5.sp,
+                        "$modeIcon ${rec.shuttleSpeedKmh} km/h",
+                        color = LimeVolt,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        "${rec.totalScore} (${rec.gradeLetter})",
+                        "⚡${rec.peakSpeedKmh}",
+                        color = Gold,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        "${rec.totalScore}(${rec.gradeLetter})",
                         color = Emerald,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }

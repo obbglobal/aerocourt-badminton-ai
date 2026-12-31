@@ -18,6 +18,7 @@ private val Emerald = Color(0xFF10B981)
 private val Cyan = Color(0xFF06B6D4)
 private val Gold = Color(0xFFF59E0B)
 private val Coral = Color(0xFFF43F5E)
+private val LimeVolt = Color(0xFFA3E635)
 
 private fun speedColor(kmh: Float): Color = when {
     kmh < 55f -> Color(0xFF38BDF8)
@@ -30,6 +31,7 @@ private fun speedColor(kmh: Float): Color = when {
 fun SkeletonAndTrajectoryOverlay(
     frame: FrameTelemetry?,
     trail: List<TrailPoint>,
+    shuttleTrail: List<TrailPoint>,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
@@ -37,7 +39,6 @@ fun SkeletonAndTrajectoryOverlay(
         val canvasH = size.height
         if (canvasW <= 1f || canvasH <= 1f) return@Canvas
 
-        // Compute exact FIT_CENTER content viewport matching CameraX PreviewView on any screen ratio!
         val imgAspect = (frame?.imageAspectWH ?: (canvasW / canvasH)).coerceIn(0.35f, 2.85f)
         val viewAspect = canvasW / canvasH
         val drawW: Float
@@ -58,7 +59,6 @@ fun SkeletonAndTrajectoryOverlay(
 
         fun mapPt(nx: Float, ny: Float) = Offset(offX + nx * drawW, offY + ny * drawH)
 
-        // Top 5% safety ceiling guide line inside active camera viewport
         drawLine(
             color = Cyan.copy(alpha = 0.32f),
             start = Offset(offX, offY + drawH * 0.05f),
@@ -67,7 +67,7 @@ fun SkeletonAndTrajectoryOverlay(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f))
         )
 
-        // 1. Thermal Speed Ribbon
+        // 1. Racket Thermal Speed Ribbon
         if (trail.size > 1) {
             val now = trail.last().timestampMs
             for (i in 1 until trail.size) {
@@ -85,7 +85,34 @@ fun SkeletonAndTrajectoryOverlay(
             }
         }
 
-        // 2. 33-Point Skeleton + Virtual Badminton Racket
+        // 2. V3 Shuttlecock Ballistic Laser Arc (Lime-Volt!)
+        if (shuttleTrail.size > 1) {
+            for (i in 1 until shuttleTrail.size) {
+                val s0 = mapPt(shuttleTrail[i - 1].xNorm, shuttleTrail[i - 1].yNorm)
+                val s1 = mapPt(shuttleTrail[i].xNorm, shuttleTrail[i].yNorm)
+                drawLine(
+                    color = LimeVolt.copy(alpha = 0.35f),
+                    start = s0,
+                    end = s1,
+                    strokeWidth = 18f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = LimeVolt,
+                    start = s0,
+                    end = s1,
+                    strokeWidth = 8.5f,
+                    cap = StrokeCap.Round
+                )
+            }
+            for (pt in shuttleTrail) {
+                val center = mapPt(pt.xNorm, pt.yNorm)
+                drawCircle(color = Color(0xFFECFCCB), radius = 9f, center = center)
+                drawCircle(color = Color(0xFF65A30D), radius = 9f, center = center, style = Stroke(width = 3f))
+            }
+        }
+
+        // 3. 33-Point Skeleton + Virtual Badminton Racket
         if (frame != null && frame.landmarks2D.size >= 33) {
             val lm = frame.landmarks2D
             val pairs = listOf(
@@ -203,12 +230,16 @@ fun VelocityWaveformChart(
         val h = size.height
         if (samples.size < 2) return@Canvas
 
-        val maxSpd = max(120f, (samples.maxOf { it.racketKmh } * 1.18f))
+        val maxRacket = samples.maxOf { it.racketKmh }
+        val maxShuttle = samples.mapNotNull { it.shuttleKmh }.maxOrNull() ?: 0f
+        val maxSpd = max(130f, max(maxRacket, maxShuttle) * 1.16f)
         fun xOf(i: Int) = (i.toFloat() / (samples.size - 1)) * w
         fun yOf(kmh: Float) = h - (kmh / maxSpd).coerceIn(0f, 1f) * (h * 0.86f) - h * 0.06f
 
         val wristPath = Path()
         val racketPath = Path()
+        val shuttlePath = Path()
+        var shuttleStarted = false
         var peakIdx = 0
 
         samples.forEachIndexed { idx, s ->
@@ -221,20 +252,32 @@ fun VelocityWaveformChart(
                 wristPath.lineTo(x, yOf(s.wristKmh))
                 racketPath.lineTo(x, yOf(s.racketKmh))
             }
+            if (s.shuttleKmh != null) {
+                if (!shuttleStarted) {
+                    shuttlePath.moveTo(x, yOf(s.shuttleKmh))
+                    shuttleStarted = true
+                } else {
+                    shuttlePath.lineTo(x, yOf(s.shuttleKmh))
+                }
+            }
         }
 
-        drawPath(wristPath, color = Cyan, style = Stroke(width = 4.5f))
-        drawPath(racketPath, color = Gold, style = Stroke(width = 6.5f))
+        drawPath(wristPath, color = Cyan, style = Stroke(width = 4f))
+        drawPath(racketPath, color = Gold, style = Stroke(width = 5.8f))
+        if (shuttleStarted) {
+            drawPath(shuttlePath, color = LimeVolt, style = Stroke(width = 6.5f))
+        }
 
         val px = xOf(peakIdx)
-        val py = yOf(samples[peakIdx].racketKmh)
+        val topKmh = samples[peakIdx].shuttleKmh ?: samples[peakIdx].racketKmh
+        val py = yOf(topKmh)
         drawLine(
-            color = Coral.copy(alpha = 0.7f),
+            color = LimeVolt.copy(alpha = 0.65f),
             start = Offset(px, 0f),
             end = Offset(px, h),
             strokeWidth = 2.5f,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
         )
-        drawCircle(color = Coral, radius = 9f, center = Offset(px, py))
+        drawCircle(color = LimeVolt, radius = 9.5f, center = Offset(px, py))
     }
 }

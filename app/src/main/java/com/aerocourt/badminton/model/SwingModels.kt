@@ -3,8 +3,8 @@ package com.aerocourt.badminton.model
 import android.content.res.Resources
 import java.util.Locale
 
-const val APP_VERSION_NAME = "2.1.0"
-const val APP_VERSION_CODE = 3
+const val APP_VERSION_NAME = "3.0.0"
+const val APP_VERSION_CODE = 4
 
 enum class AppLanguage(val code: String, val badgeLabel: String) {
     ZH("zh", "中文"),
@@ -53,6 +53,12 @@ enum class StrokeType(val code: String, val label: BilingualText) {
     }
 }
 
+enum class ShuttleColorMode(val code: String, val label: BilingualText) {
+    BOTH("both", BilingualText("🏸 白/黄球", "🏸 White/Yellow")),
+    WHITE("white", BilingualText("⚪ 纯白球", "⚪ White")),
+    YELLOW("yellow", BilingualText("🟡 荧光黄球", "🟡 Yellow"))
+}
+
 enum class HandPreference(val label: BilingualText) {
     AUTO(BilingualText("智能识别挥拍手", "Auto Arm")),
     RIGHT(BilingualText("固定右手", "Right Hand")),
@@ -61,9 +67,9 @@ enum class HandPreference(val label: BilingualText) {
 
 enum class SwingPhase(val label: BilingualText) {
     WARMUP(BilingualText("⏳ 锁定人体比例尺...", "⏳ Locking Body Scale...")),
-    IDLE(BilingualText("● 待命监测中（请挥拍）", "● Ready (Swing Now)")),
-    SWINGING(BilingualText("⚡ 捕捉挥拍加速中...", "⚡ Capturing Swing...")),
-    FOLLOW_THROUGH(BilingualText("🎯 捕捉随挥卸力...", "🎯 Follow-Through..."))
+    IDLE(BilingualText("● 待命（挥拍击球测双速）", "● Ready (Swing & Hit Shuttle)")),
+    SWINGING(BilingualText("⚡ 捕捉挥拍与出球中...", "⚡ Capturing Swing & Shuttle...")),
+    FOLLOW_THROUGH(BilingualText("🎯 追踪弹道与随挥...", "🎯 Tracking Shuttle & Follow..."))
 }
 
 data class Point2D(
@@ -87,6 +93,17 @@ data class TrailPoint(
     val timestampMs: Long
 )
 
+data class ShuttleFlightSummary(
+    val trackId: String,
+    val v0Kmh: Float,
+    val v0Ms: Float,
+    val endKmh: Float,
+    val launchDeg: Int,
+    val startTsMs: Long,
+    val lastTsMs: Long,
+    val points: List<TrailPoint>
+)
+
 data class DimensionScore(
     val key: String,
     val name: BilingualText,
@@ -101,6 +118,7 @@ data class CurveSample(
     val relativeMs: Int,
     val racketKmh: Float,
     val wristKmh: Float,
+    val shuttleKmh: Float?,
     val isPeak: Boolean
 )
 
@@ -111,7 +129,11 @@ data class SwingRecord(
     val strokeType: StrokeType,
     val peakSpeedKmh: Float,
     val peakSpeedMs: Float,
-    val estShuttleKmh: Int,
+    val shuttleSpeedKmh: Float,
+    val shuttleSpeedMs: Float,
+    val shuttleEndKmh: Float,
+    val shuttleMeasured: Boolean,
+    val smashFactor: Float,
     val wristSpeedKmh: Float,
     val whipGain: Float,
     val peakAccelMs2: Int,

@@ -12,13 +12,14 @@ object AppStrings {
     fun checkUpdate(l: AppLanguage) = if (l == AppLanguage.ZH) "⬆️ 检查更新" else "⬆️ Update"
 
     fun cameraPermPrompt(l: AppLanguage) = if (l == AppLanguage.ZH) {
-        "需要相机权限以实时捕捉羽毛球挥拍骨骼与拍头极速"
+        "需要相机权限以实时追踪羽毛球飞行球速、3D骨骼与拍头极速"
     } else {
-        "Camera permission is required for live 3D pose & swing speed analysis"
+        "Camera permission is required for live shuttlecock speed & 3D swing analysis"
     }
 
     fun grantCameraBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "授权开启手机摄像头" else "Grant Camera Access"
-    fun liveTipSpeed(l: AppLanguage) = if (l == AppLanguage.ZH) "瞬时拍头挥速" else "LIVE RACKET SPEED"
+    fun liveShuttleSpeed(l: AppLanguage) = if (l == AppLanguage.ZH) "🏸 实时羽毛球速" else "🏸 SHUTTLE SPEED"
+    fun liveTipSpeed(l: AppLanguage) = if (l == AppLanguage.ZH) "⚡ 瞬时拍头挥速" else "⚡ RACKET SPEED"
     fun expandStage(l: AppLanguage, expanded: Boolean) = when {
         l == AppLanguage.ZH && expanded -> "⤡ 标准视图"
         l == AppLanguage.ZH && !expanded -> "⤢ 放大镜头"
@@ -35,30 +36,42 @@ object AppStrings {
     }
 
     fun recalibrateBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "🎯 标定比例" else "🎯 Calibrate"
-    fun simLabel(l: AppLanguage) = if (l == AppLanguage.ZH) "免镜头体验:" else "Demo Sim:"
-    fun simPro(l: AppLanguage) = if (l == AppLanguage.ZH) "🏆 专业杀球" else "🏆 Pro Smash"
-    fun simClub(l: AppLanguage) = if (l == AppLanguage.ZH) "⚡ 进阶挥拍" else "⚡ Club Clear"
-    fun simAmateur(l: AppLanguage) = if (l == AppLanguage.ZH) "⚠️ 业余错误" else "⚠️ Amateur"
+    fun simLabel(l: AppLanguage) = if (l == AppLanguage.ZH) "V3实弹仿真:" else "V3 Sim:"
+    fun simPro(l: AppLanguage) = if (l == AppLanguage.ZH) "🏆 专业重杀测球速" else "🏆 Pro Smash"
+    fun simClub(l: AppLanguage) = if (l == AppLanguage.ZH) "⚡ 进阶高远球" else "⚡ High Clear"
+    fun simAmateur(l: AppLanguage) = if (l == AppLanguage.ZH) "⚠️ 业余切拍" else "⚠️ Amateur"
 
     fun sharePosterBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "🖼️ 晒图转发社交媒体" else "🖼️ Share Result Image"
     fun exportCsvBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "📤 导出CSV" else "📤 Export CSV"
 
+    fun maxShuttleCardTitle(l: AppLanguage) = if (l == AppLanguage.ZH) "🏸 最快羽毛球球速 (MAX)" else "🏸 MAX SHUTTLE SPEED"
+    fun shuttleModeBadge(l: AppLanguage, measured: Boolean?) = when {
+        measured == null && l == AppLanguage.ZH -> "等待击球测速"
+        measured == null -> "Ready for shot"
+        measured && l == AppLanguage.ZH -> "🎯 光学实测 V₀"
+        measured -> "🎯 Optical V₀"
+        l == AppLanguage.ZH -> "📐 空挥气动推算"
+        else -> "📐 Shadow Est."
+    }
+
     fun maxSpeedCardTitle(l: AppLanguage) = if (l == AppLanguage.ZH) "🏆 最快拍头挥速 (MAX)" else "🏆 MAX RACKET SPEED"
-    fun estShuttle(l: AppLanguage, kmh: Int?) = when {
-        kmh != null && l == AppLanguage.ZH -> "理论球速 ~$kmh km/h"
-        kmh != null -> "Est. Shuttle ~$kmh km/h"
-        l == AppLanguage.ZH -> "挥拍后自动锁定极速"
-        else -> "Auto-locks fastest swing"
+    fun smashFactorSub(l: AppLanguage, smashFactor: Float?, curRacket: Float?) = when {
+        smashFactor != null && curRacket != null && l == AppLanguage.ZH -> "本拍拍速 $curRacket · 传递比 ${smashFactor}x"
+        smashFactor != null && curRacket != null -> "Shot $curRacket · Smash ${smashFactor}x"
+        l == AppLanguage.ZH -> "自动锁定最快拍速与传递比"
+        else -> "Auto-locks max racket & smash factor"
     }
 
     fun scoreCardTitle(l: AppLanguage) = if (l == AppLanguage.ZH) "🎯 动作合理性评分" else "🎯 SWING RATIONALITY"
     fun scoreUnit(l: AppLanguage) = if (l == AppLanguage.ZH) "/ 100分" else "/ 100"
     fun scoreSubtitleEmpty(l: AppLanguage) = if (l == AppLanguage.ZH) "满分 100 分五维评估" else "5-Dim 100-Pt Evaluation"
 
-    fun curveTitle(l: AppLanguage, id: Int, racketKmh: Float, wristKmh: Float) = if (l == AppLanguage.ZH) {
-        "📈 第 #$id 拍速度时序曲线（金:拍头 $racketKmh / 蓝:手腕 $wristKmh km/h）"
+    fun curShotCardTitle(l: AppLanguage) = if (l == AppLanguage.ZH) "⚡ 本拍球速与鞭打" else "⚡ SHOT SHUTTLE & WHIP"
+
+    fun curveTitle(l: AppLanguage, id: Int, shuttleKmh: Float, racketKmh: Float) = if (l == AppLanguage.ZH) {
+        "📈 第 #$id 拍速度曲线（绿:球速 $shuttleKmh / 金:拍速 $racketKmh / 蓝:手腕 km/h）"
     } else {
-        "📈 Swing #$id Velocity Curve (Gold: Head $racketKmh / Cyan: Wrist $wristKmh km/h)"
+        "📈 Shot #$id Speeds (Lime: Shuttle $shuttleKmh / Gold: Racket $racketKmh km/h)"
     }
 
     fun rubricHeader(l: AppLanguage) = if (l == AppLanguage.ZH) {
@@ -68,17 +81,17 @@ object AppStrings {
     }
 
     fun perfectFormMsg(l: AppLanguage) = if (l == AppLanguage.ZH) {
-        "✅ 动作非常标准！侧身蓄力、高点全伸展与随挥卸力均达专业示范标准。"
+        "✅ 发力链与甜区球速传递极佳！侧身蓄力、高点伸展与随挥卸力均达专业示范标准。"
     } else {
-        "✅ Pro-level biomechanics! Hip-shoulder turn, high contact extension & follow-through are spot on."
+        "✅ Textbook kinetic chain & sweet-spot shuttle speed transfer!"
     }
 
-    fun keyAdvicePrefix(l: AppLanguage) = if (l == AppLanguage.ZH) "💡 重点改进建议：\n• " else "💡 Coach Key Fixes:\n• "
+    fun keyAdvicePrefix(l: AppLanguage) = if (l == AppLanguage.ZH) "💡 重点提速与纠偏建议：\n• " else "💡 Coach Key Fixes:\n• "
 
     fun historyHeader(l: AppLanguage, count: Int) = if (l == AppLanguage.ZH) {
-        "🗂️ 本组挥拍记录（共 $count 拍，点击回看）"
+        "🗂️ 球速与挥拍记录（共 $count 拍，点击回看）"
     } else {
-        "🗂️ Session Swings ($count total · tap to inspect)"
+        "🗂️ Shuttle & Swing Log ($count shots · tap to inspect)"
     }
 
     fun clearBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "清空" else "Clear"
@@ -86,21 +99,21 @@ object AppStrings {
 
     // Poster preview & Social Share
     fun posterDialogTitle(l: AppLanguage) = if (l == AppLanguage.ZH) {
-        "训练战报海报预览（已附 AeroCourt 水印）"
+        "V3 训练战报海报预览（已附 AeroCourt 水印）"
     } else {
-        "Training Result Card (Watermarked by AeroCourt)"
+        "V3 Training Card (Watermarked by AeroCourt)"
     }
     fun shareNowBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "📲 立即转发至社交媒体" else "📲 Share to Social Media"
     fun closeBtn(l: AppLanguage) = if (l == AppLanguage.ZH) "关闭" else "Close"
     fun shareChooserTitle(l: AppLanguage) = if (l == AppLanguage.ZH) {
-        "转发羽毛球训练战报至社交媒体"
+        "转发羽毛球球速与挥拍战报至社交媒体"
     } else {
-        "Share AeroCourt Training Result"
+        "Share AeroCourt V3 Shuttle & Swing Result"
     }
     fun noSwingToShareHint(l: AppLanguage) = if (l == AppLanguage.ZH) {
-        "请先挥拍一次或点击上方「专业杀球」生成数据后再晒图转发"
+        "请先挥拍击球或点击上方「专业重杀测球速」生成数据后再晒图转发"
     } else {
-        "Complete a swing or run 'Pro Smash' demo first to generate your shareable card"
+        "Complete a shot or run 'Pro Smash' demo first to generate your shareable card"
     }
 
     // Update Dialog

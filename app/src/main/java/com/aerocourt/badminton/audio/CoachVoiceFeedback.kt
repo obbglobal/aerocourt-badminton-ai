@@ -49,13 +49,13 @@ class CoachVoiceFeedback(context: Context) {
         }
 
         val speech = if (lang == AppLanguage.ZH) {
-            val prefix = if (isNewRecord && record.id > 1) "刷新最快纪录！" else ""
+            val prefix = if (isNewRecord && record.id > 1) "刷新最快球速！" else ""
             val tip = record.issues.firstOrNull()?.zh?.substringBefore("，") ?: "动作非常标准"
-            "${prefix}拍头速度 ${record.peakSpeedKmh.roundToInt()} 公里每小时，得分 ${record.totalScore} 分，$tip"
+            "${prefix}球速 ${record.shuttleSpeedKmh.roundToInt()}，拍速 ${record.peakSpeedKmh.roundToInt()}，得分 ${record.totalScore} 分，$tip"
         } else {
-            val prefix = if (isNewRecord && record.id > 1) "New personal best! " else ""
+            val prefix = if (isNewRecord && record.id > 1) "New fastest shot! " else ""
             val tip = record.issues.firstOrNull()?.en?.substringBefore(",") ?: "Great form"
-            "${prefix}Racket speed ${record.peakSpeedKmh.roundToInt()} kilometers per hour, score ${record.totalScore}. $tip"
+            "${prefix}Shuttle speed ${record.shuttleSpeedKmh.roundToInt()} kilometers per hour, racket ${record.peakSpeedKmh.roundToInt()}, score ${record.totalScore}. $tip"
         }
 
         engine.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "swing_${record.id}")

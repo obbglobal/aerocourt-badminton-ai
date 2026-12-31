@@ -20,6 +20,7 @@ import kotlin.math.max
 
 class PoseLandmarkerHelper(
     private val context: Context,
+    private val onBitmapFrame: (uprightBitmap: Bitmap, timestampMs: Long) -> Unit,
     private val onResult: (landmarks2D: List<Point2D>, world3D: List<Point3D>?, timestampMs: Long, imageAspectWH: Float) -> Unit,
     private val onStatusChange: (BilingualText) -> Unit
 ) {
@@ -61,8 +62,8 @@ class PoseLandmarkerHelper(
                     val tag = if (modelName.contains("full")) "Full" else "Lite"
                     onStatusChange(
                         BilingualText(
-                            zh = "3D骨骼引擎就绪 ($tag · ${delegate.name}) · v2.1.0",
-                            en = "3D Pose Engine Ready ($tag · ${delegate.name}) · v2.1.0"
+                            zh = "V3 球速雷达+3D骨骼引擎就绪 ($tag·${delegate.name})",
+                            en = "V3 Shuttle Radar + 3D Pose Ready ($tag·${delegate.name})"
                         )
                     )
                     return
@@ -73,19 +74,13 @@ class PoseLandmarkerHelper(
         }
         onStatusChange(
             BilingualText(
-                zh = "⚠️ 未找到骨骼模型，可使用内置仿真体验",
-                en = "⚠️ Pose model missing — Built-in Demo ready"
+                zh = "球速雷达就绪（骨骼模型未加载，可运行仿真演示）",
+                en = "Shuttle Radar Ready (Built-in V3 Demo available)"
             )
         )
     }
 
     fun detectLiveStream(imageProxy: ImageProxy, isFrontCamera: Boolean) {
-        val landmarker = poseLandmarker
-        if (landmarker == null) {
-            imageProxy.close()
-            return
-        }
-
         val width = imageProxy.width
         val height = imageProxy.height
         val rotation = imageProxy.imageInfo.rotationDegrees
@@ -108,11 +103,20 @@ class PoseLandmarkerHelper(
         if (rotatedBitmap.height > 0) {
             latestImageAspectWH = rotatedBitmap.width.toFloat() / rotatedBitmap.height.toFloat()
         }
-        val mpImage = BitmapImageBuilder(rotatedBitmap).build()
 
         val frameTs = max(lastTimestampMs + 1L, SystemClock.uptimeMillis())
         lastTimestampMs = frameTs
 
+        // 1. Run V3 Optical Shuttlecock Flight Tracker on every camera frame!
+        try {
+            onBitmapFrame(rotatedBitmap, frameTs)
+        } catch (e: Exception) {
+            Log.w(TAG, "Shuttle tracker warning: ${e.message}")
+        }
+
+        // 2. Run 33-point MediaPipe 3D Pose Landmarker
+        val landmarker = poseLandmarker ?: return
+        val mpImage = BitmapImageBuilder(rotatedBitmap).build()
         try {
             landmarker.detectAsync(mpImage, frameTs)
         } catch (e: Exception) {

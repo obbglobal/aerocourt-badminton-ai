@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aerocourt.badminton.audio.CoachVoiceFeedback
+import com.aerocourt.badminton.engine.ShuttlecockTracker
 import com.aerocourt.badminton.engine.SwingBiomechanicsEngine
 import com.aerocourt.badminton.i18n.AppStrings
 import com.aerocourt.badminton.model.*
@@ -29,11 +30,12 @@ import kotlin.math.*
 data class UiState(
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val activeLanguage: AppLanguage = AppLanguage.fromSystemLocale(),
-    val engineStatus: BilingualText = BilingualText("正在初始化骨骼视觉引擎...", "Initializing 3D Pose Engine..."),
+    val engineStatus: BilingualText = BilingualText("正在初始化 V3 球速与骨骼引擎...", "Initializing V3 Shuttle & Pose Engine..."),
     val isFrontCamera: Boolean = false,
     val cameraStageExpanded: Boolean = false,
     val voiceEnabled: Boolean = true,
     val strokeType: StrokeType = StrokeType.SMASH,
+    val shuttleColorMode: ShuttleColorMode = ShuttleColorMode.BOTH,
     val handPref: HandPreference = HandPreference.AUTO,
     val userHeightCm: Float = 175f,
     val racketLengthCm: Float = 67.5f,
@@ -41,9 +43,13 @@ data class UiState(
     val phase: SwingPhase = SwingPhase.IDLE,
     val fps: Int = 30,
     val currentFrame: FrameTelemetry? = null,
+    val liveShuttleKmh: Float = 0f,
     val trail: List<TrailPoint> = emptyList(),
+    val shuttleTrail: List<TrailPoint> = emptyList(),
     val swings: List<SwingRecord> = emptyList(),
     val fastestSwing: SwingRecord? = null,
+    val fastestShuttle: SwingRecord? = null,
+    val standaloneMaxShuttleKmh: Float = 0f,
     val selectedSwing: SwingRecord? = null,
     val transientHint: BilingualText? = null,
     val isSimulating: Boolean = false,
@@ -55,6 +61,7 @@ data class UiState(
 class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("aerocourt_prefs", Context.MODE_PRIVATE)
     private val engine = SwingBiomechanicsEngine()
+    private val shuttleTracker = ShuttlecockTracker()
     private val voice = CoachVoiceFeedback(application)
     private var simJob: Job? = null
 
@@ -70,7 +77,6 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     init {
-        // Silent background check for updates on launch
         checkForAppUpdate(manual = false)
     }
 
@@ -84,9 +90,7 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         _uiState.update { cur ->
             if (cur.languageMode == LanguageMode.AUTO) {
                 cur.copy(activeLanguage = AppLanguage.fromSystemLocale(systemLocale))
-            } else {
-                cur
-            }
+            } else cur
         }
     }
 
@@ -96,18 +100,9 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         val msg = when (mode) {
             LanguageMode.ZH -> BilingualText("已切换为中文界面与中文语音播报", "Switched to Chinese")
             LanguageMode.EN -> BilingualText("Switched to English UI & Voice", "Switched to English UI & Voice")
-            LanguageMode.AUTO -> BilingualText(
-                "已恢复跟随系统语言（当前：中文）",
-                "Following OS system language (English)"
-            )
+            LanguageMode.AUTO -> BilingualText("已恢复跟随系统语言（中文）", "Following OS system language (English)")
         }
-        _uiState.update {
-            it.copy(
-                languageMode = mode,
-                activeLanguage = resolved,
-                transientHint = msg
-            )
-        }
+        _uiState.update { it.copy(languageMode = mode, activeLanguage = resolved, transientHint = msg) }
     }
 
     fun updateEngineStatus(status: BilingualText) {
@@ -117,15 +112,15 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
     fun toggleCameraLens() {
         val now = System.currentTimeMillis()
         engine.reset(resetScale = true, warmupMs = 1500L, nowMs = now)
+        shuttleTracker.reset()
         _uiState.update {
             it.copy(
                 isFrontCamera = !it.isFrontCamera,
                 trail = emptyList(),
+                shuttleTrail = emptyList(),
+                liveShuttleKmh = 0f,
                 currentFrame = null,
-                transientHint = BilingualText(
-                    "已切换摄像头，正在重新锁定人体比例尺...",
-                    "Camera switched — re-locking body scale..."
-                )
+                transientHint = BilingualText("已切换摄像头，正在重新锁定比例尺...", "Camera switched — re-locking scale...")
             )
         }
     }
@@ -142,8 +137,18 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         _uiState.update { it.copy(strokeType = type) }
     }
 
+    fun cycleShuttleColorMode() {
+        val next = when (_uiState.value.shuttleColorMode) {
+            ShuttleColorMode.BOTH -> ShuttleColorMode.WHITE
+            ShuttleColorMode.WHITE -> ShuttleColorMode.YELLOW
+            ShuttleColorMode.YELLOW -> ShuttleColorMode.BOTH
+        }
+        _uiState.update { it.copy(shuttleColorMode = next) }
+    }
+
     fun recalibrate() {
         engine.triggerRecalibration(System.currentTimeMillis())
+        shuttleTracker.reset()
         _uiState.update {
             it.copy(
                 transientHint = BilingualText(
@@ -163,9 +168,37 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
             it.copy(
                 swings = emptyList(),
                 fastestSwing = null,
+                fastestShuttle = null,
+                standaloneMaxShuttleKmh = 0f,
                 selectedSwing = null,
+                shuttleTrail = emptyList(),
                 posterPreviewBitmap = null
             )
+        }
+    }
+
+    // Runs on background CameraX Analyzer thread for zero-jank 60fps optical shuttle tracking!
+    fun onCameraBitmapFrame(uprightBitmap: Bitmap, timestampMs: Long) {
+        val st = _uiState.value
+        if (st.isSimulating) return
+        val flight = shuttleTracker.processCameraBitmap(
+            uprightBitmap = uprightBitmap,
+            timestampMs = timestampMs,
+            normUnitsPerMeter = engine.normUnitsPerMeter,
+            poseTelemetry = st.currentFrame,
+            colorMode = st.shuttleColorMode
+        )
+        if (flight != null) {
+            _uiState.update { cur ->
+                val newStandalone = if (flight.v0Kmh > cur.standaloneMaxShuttleKmh) flight.v0Kmh else cur.standaloneMaxShuttleKmh
+                cur.copy(
+                    liveShuttleKmh = flight.v0Kmh,
+                    shuttleTrail = flight.points,
+                    standaloneMaxShuttleKmh = newStandalone
+                )
+            }
+        } else if (shuttleTracker.liveShuttleKmh == 0f && st.liveShuttleKmh != 0f) {
+            _uiState.update { it.copy(liveShuttleKmh = 0f, shuttleTrail = emptyList()) }
         }
     }
 
@@ -197,6 +230,7 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
             triggerSpeedKmh = st.triggerSpeedKmh,
             strokeType = st.strokeType,
             handPref = st.handPref,
+            latestOpticalShuttle = shuttleTracker.latestConfirmedFlight,
             isSimulated = isSimulated
         ) ?: return
 
@@ -206,16 +240,20 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
 
         val newSwing = out.completedSwing
         if (newSwing != null) {
-            val isNewMax = st.fastestSwing == null || newSwing.peakSpeedKmh > st.fastestSwing.peakSpeedKmh
-            voice.announceSwing(newSwing, isNewMax, st.voiceEnabled, st.activeLanguage)
+            val isNewMaxShuttle = st.fastestShuttle == null || newSwing.shuttleSpeedKmh > st.fastestShuttle.shuttleSpeedKmh
+            val isNewMaxRacket = st.fastestSwing == null || newSwing.peakSpeedKmh > st.fastestSwing.peakSpeedKmh
+            voice.announceSwing(newSwing, isNewMaxShuttle || isNewMaxRacket, st.voiceEnabled, st.activeLanguage)
             _uiState.update { cur ->
                 cur.copy(
                     phase = out.phase,
                     fps = engine.measuredFps.roundToInt(),
                     currentFrame = out.telemetry,
+                    liveShuttleKmh = newSwing.shuttleSpeedKmh,
                     trail = updatedTrail,
+                    shuttleTrail = shuttleTracker.activeFlightTrail,
                     swings = listOf(newSwing) + cur.swings,
-                    fastestSwing = if (isNewMax) newSwing else cur.fastestSwing,
+                    fastestSwing = if (isNewMaxRacket) newSwing else cur.fastestSwing,
+                    fastestShuttle = if (isNewMaxShuttle) newSwing else cur.fastestShuttle,
                     selectedSwing = newSwing,
                     transientHint = out.transientHint
                 )
@@ -226,13 +264,16 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
                     phase = out.phase,
                     fps = engine.measuredFps.roundToInt(),
                     currentFrame = out.telemetry,
+                    liveShuttleKmh = shuttleTracker.liveShuttleKmh,
                     trail = updatedTrail,
+                    shuttleTrail = shuttleTracker.activeFlightTrail.filter { timestampMs - it.timestampMs < 1300L },
                     transientHint = out.transientHint ?: cur.transientHint
                 )
             }
         }
     }
 
+    // V3 Built-in Swing + Ballistic Shuttlecock Simulator
     fun runBuiltInDemo(preset: String) {
         simJob?.cancel()
         simJob = viewModelScope.launch {
@@ -240,20 +281,63 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
                 it.copy(
                     isSimulating = true,
                     trail = emptyList(),
+                    shuttleTrail = emptyList(),
                     transientHint = BilingualText(
-                        "正在运行 AI 挥拍生物力学仿真...",
-                        "Running AI swing biomechanics simulation..."
+                        "正在运行 V3 实弹羽毛球测速与骨骼仿真...",
+                        "Running V3 ballistic shuttlecock + 3D swing simulation..."
                     )
                 )
             }
             var simClockMs = System.currentTimeMillis()
+            val startSimMs = simClockMs
             engine.reset(resetScale = true, warmupMs = 0L, nowMs = simClockMs)
+            shuttleTracker.reset()
+
+            val v0Kmh = when (preset) {
+                "pro" -> 318.4f
+                "club" -> 186.5f
+                else -> 58.2f
+            }
+            val launchDeg = when (preset) {
+                "pro" -> -13f
+                "club" -> 15f
+                else -> 4f
+            }
+            val tImpact = if (preset == "pro") 0.47f else 0.51f
+            val simShuttlePts = mutableListOf<TrailPoint>()
 
             val totalSteps = 64
             for (step in 0..totalSteps) {
                 simClockMs += 16L
                 val progress = step / totalSteps.toFloat()
                 val lm = generateSimLandmarks(preset, progress, _uiState.value.userHeightCm)
+
+                if (progress >= tImpact) {
+                    val dtFly = (progress - tImpact) * 1.04f
+                    val v0Ms = v0Kmh / 3.6f
+                    val distM = ln(1f + ShuttlecockTracker.SHUTTLE_DRAG_K * v0Ms * dtFly) / ShuttlecockTracker.SHUTTLE_DRAG_K
+                    val rad = launchDeg * PI.toFloat() / 180f
+                    val sx = (0.52f + cos(rad) * distM * 0.24f).coerceIn(0.04f, 0.96f)
+                    val sy = (0.28f - sin(rad) * distM * 0.16f + 0.5f * 9.81f * dtFly * dtFly * 0.16f).coerceIn(0.05f, 0.94f)
+                    val instV = (v0Ms / (1f + ShuttlecockTracker.SHUTTLE_DRAG_K * v0Ms * dtFly)) * 3.6f
+                    simShuttlePts.add(TrailPoint(sx, sy, instV, simClockMs))
+
+                    if (simShuttlePts.size >= 3) {
+                        shuttleTracker.recordSimulatedFlight(
+                            ShuttleFlightSummary(
+                                trackId = "sim_$preset",
+                                v0Kmh = v0Kmh,
+                                v0Ms = (v0Ms * 10f).roundToInt() / 10f,
+                                endKmh = (instV * 10f).roundToInt() / 10f,
+                                launchDeg = launchDeg.roundToInt(),
+                                startTsMs = startSimMs + 420L,
+                                lastTsMs = simClockMs,
+                                points = simShuttlePts.toList()
+                            )
+                        )
+                    }
+                }
+
                 processFrameInternal(lm, null, simClockMs, aspectRatioWH = 9f / 16f, isSimulated = true)
                 delay(16L)
             }
@@ -261,8 +345,8 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
                 it.copy(
                     isSimulating = false,
                     transientHint = BilingualText(
-                        "仿真完成！可点击「晒图转发社交媒体」生成水印战报",
-                        "Simulation complete! Tap 'Share Result Image' to share your card"
+                        "V3 实弹仿真完成！已测出羽毛球初速与挥拍评分",
+                        "V3 Demo complete! Shuttle V₀ & 100-pt score locked"
                     )
                 )
             }
@@ -273,7 +357,7 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         val aspect = 9f / 16f
         val heightM = heightCm / 100f
         val ppm = 0.62f / heightM
-        val hipCenterX = 0.48f * aspect
+        val hipCenterX = 0.42f * aspect
         val hipCenterY = 0.68f
         val torsoLen = 0.288f * heightM * ppm
         val upperLen = 0.186f * heightM * ppm
@@ -353,10 +437,9 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         return out
     }
 
-    // Social Media Poster Preview & Direct Share
     fun openSocialPosterPreview() {
         val st = _uiState.value
-        val target = st.selectedSwing ?: st.fastestSwing
+        val target = st.selectedSwing ?: st.fastestShuttle ?: st.fastestSwing
         if (target == null) {
             _uiState.update {
                 it.copy(
@@ -372,7 +455,7 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
             val bmp = withContext(Dispatchers.Default) {
                 SocialPosterGenerator.renderTrainingPoster(
                     record = target,
-                    fastestSwing = st.fastestSwing,
+                    fastestShuttle = st.fastestShuttle,
                     totalSessionSwings = st.swings.size,
                     lang = st.activeLanguage
                 )
@@ -387,12 +470,12 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
 
     fun confirmSharePoster(context: Context) {
         val st = _uiState.value
-        val target = st.selectedSwing ?: st.fastestSwing ?: return
+        val target = st.selectedSwing ?: st.fastestShuttle ?: st.fastestSwing ?: return
         viewModelScope.launch {
             val bmp = st.posterPreviewBitmap ?: withContext(Dispatchers.Default) {
                 SocialPosterGenerator.renderTrainingPoster(
                     record = target,
-                    fastestSwing = st.fastestSwing,
+                    fastestShuttle = st.fastestShuttle,
                     totalSessionSwings = st.swings.size,
                     lang = st.activeLanguage
                 )
@@ -401,26 +484,31 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    // Bilingual CSV Export
     fun shareCsvReport(context: Context) {
         val st = _uiState.value
         val list = st.swings
         if (list.isEmpty()) return
         val lang = st.activeLanguage
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "AeroCourt_Swing_Report_v210.csv")
+        val file = File(dir, "AeroCourt_V3_Report.csv")
         val sb = StringBuilder("\uFEFF")
         if (lang == AppLanguage.ZH) {
-            sb.appendLine("拍序,时间,技术类型,拍头峰值速度(km/h),理论球速(km/h),手腕速度(km/h),鞭打增益,总分(100分),等级,架拍(20),发力链(20),高点伸展(25),闪动爆发(20),随挥稳定(15),诊断建议")
+            sb.appendLine("拍序,时间,技术类型,羽毛球球速(km/h),测速方式,传递效率(SmashFactor),拍头峰值速度(km/h),手腕速度(km/h),鞭打增益,总分(100分),等级,架拍(20),发力链(20),高点伸展(25),闪动爆发(20),随挥稳定(15),诊断建议")
         } else {
-            sb.appendLine("Swing#,Time,Stroke,PeakRacketSpeed(km/h),EstShuttle(km/h),WristSpeed(km/h),WhipGain,TotalScore(100),Grade,Prep(20),Chain(20),Impact(25),Snap(20),Follow(15),CoachAdvice")
+            sb.appendLine("Shot#,Time,Stroke,ShuttleSpeed(km/h),Method,SmashFactor,RacketSpeed(km/h),WristSpeed(km/h),WhipGain,Score(100),Grade,Prep(20),Chain(20),Impact(25),Snap(20),Follow(15),CoachAdvice")
         }
         for (sw in list.reversed()) {
             val scores = sw.breakdown.joinToString(",") { it.score.toString() }
+            val modeTxt = when {
+                sw.shuttleMeasured && lang == AppLanguage.ZH -> "光学实测"
+                sw.shuttleMeasured -> "Optical"
+                lang == AppLanguage.ZH -> "空挥推算"
+                else -> "AeroEst"
+            }
             val defaultOk = if (lang == AppLanguage.ZH) "动作标准" else "Pro Mechanics"
             val sep = if (lang == AppLanguage.ZH) "；" else "; "
             val advice = (if (sw.issues.isEmpty()) defaultOk else sw.issues.joinToString(sep) { it.get(lang) }).replace("\"", "\"\"")
-            sb.appendLine("${sw.id},${sw.timeStr},${sw.strokeType.fullTitle(lang)},${sw.peakSpeedKmh},${sw.estShuttleKmh},${sw.wristSpeedKmh},${sw.whipGain},${sw.totalScore},${sw.gradeLetter},$scores,\"$advice\"")
+            sb.appendLine("${sw.id},${sw.timeStr},${sw.strokeType.fullTitle(lang)},${sw.shuttleSpeedKmh},$modeTxt,${sw.smashFactor},${sw.peakSpeedKmh},${sw.wristSpeedKmh},${sw.whipGain},${sw.totalScore},${sw.gradeLetter},$scores,\"$advice\"")
         }
         file.writeText(sb.toString(), Charsets.UTF_8)
 
@@ -430,11 +518,10 @@ class SwingAnalyzerViewModel(application: Application) : AndroidViewModel(applic
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val title = if (lang == AppLanguage.ZH) "导出羽毛球挥拍测速与评分报告" else "Export AeroCourt Swing CSV Report"
+        val title = if (lang == AppLanguage.ZH) "导出羽毛球球速与挥拍报告" else "Export AeroCourt V3 CSV Report"
         context.startActivity(Intent.createChooser(intent, title))
     }
 
-    // In-App Auto-Update Check
     fun checkForAppUpdate(manual: Boolean) {
         viewModelScope.launch {
             val info = AppUpdateChecker.checkLatestRelease()

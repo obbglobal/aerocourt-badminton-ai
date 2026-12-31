@@ -79,6 +79,7 @@ class SwingBiomechanicsEngine {
         triggerSpeedKmh: Float,
         strokeType: StrokeType,
         handPref: HandPreference,
+        latestOpticalShuttle: ShuttleFlightSummary? = null,
         isSimulated: Boolean = false
     ): ProcessOutput? {
         if (raw2D.size < 33) return null
@@ -392,7 +393,7 @@ class SwingBiomechanicsEngine {
             SwingPhase.FOLLOW_THROUGH -> {
                 activeSwingFrames.add(telemetry)
                 if (timestampMs >= followEndMs || activeSwingFrames.size > 105) {
-                    val res = evaluateCompletedSwing(strokeType, safeAspect)
+                    val res = evaluateCompletedSwing(strokeType, safeAspect, latestOpticalShuttle, timestampMs)
                     completed = res.first
                     hint = res.second
                     swingPhase = SwingPhase.IDLE
@@ -404,7 +405,12 @@ class SwingBiomechanicsEngine {
         return ProcessOutput(telemetry, swingPhase, completed, hint)
     }
 
-    private fun evaluateCompletedSwing(strokeType: StrokeType, aspectRatioWH: Float): Pair<SwingRecord?, BilingualText?> {
+    private fun evaluateCompletedSwing(
+        strokeType: StrokeType,
+        aspectRatioWH: Float,
+        latestOpticalShuttle: ShuttleFlightSummary?,
+        nowMs: Long
+    ): Pair<SwingRecord?, BilingualText?> {
         val clean = activeSwingFrames.filter { !it.isGlitch }
         val clippedAny = activeSwingFrames.any { it.clippedTop }
         activeSwingFrames.clear()
@@ -806,6 +812,30 @@ class SwingBiomechanicsEngine {
             else -> "D" to BilingualText("D级 · 发力链需重构", "Grade D · Rebuild Chain")
         }
 
+        // V3 Shuttlecock Speed Fusion: Optical Tracked V0 vs Biomechanical Sweet-Spot Restitution
+        val hasOpticalHit = latestOpticalShuttle != null &&
+            (nowMs - latestOpticalShuttle.lastTsMs) < 950L &&
+            latestOpticalShuttle.startTsMs >= (clean.first().timestampMs - 120L)
+
+        val sweetSpotFactor = 1.12f + 0.16f * (s3 / 25f) + 0.12f * (s4 / 20f)
+        val aeroEstShuttleKmh = ((peakF.racketSpeedKmh * sweetSpotFactor) * 10f).roundToInt() / 10f
+
+        val shuttleSpeedKmh: Float
+        val shuttleEndKmh: Float
+        val shuttleMeasured: Boolean
+        if (hasOpticalHit && latestOpticalShuttle != null) {
+            val maxPhys = max(peakF.racketSpeedKmh * 1.62f, peakF.racketSpeedKmh + 45f)
+            shuttleSpeedKmh = ((latestOpticalShuttle.v0Kmh.coerceIn(peakF.racketSpeedKmh * 0.72f, maxPhys)) * 10f).roundToInt() / 10f
+            shuttleEndKmh = min(shuttleSpeedKmh, latestOpticalShuttle.endKmh)
+            shuttleMeasured = true
+        } else {
+            shuttleSpeedKmh = aeroEstShuttleKmh
+            shuttleEndKmh = ((aeroEstShuttleKmh * 0.58f) * 10f).roundToInt() / 10f
+            shuttleMeasured = false
+        }
+        val shuttleSpeedMs = ((shuttleSpeedKmh / 3.6f) * 10f).roundToInt() / 10f
+        val smashFactor = ((shuttleSpeedKmh / max(15f, peakF.racketSpeedKmh)) * 100f).roundToInt() / 100f
+
         var cumMs = 0f
         val relTimes = FloatArray(clean.size)
         for (i in 1 until clean.size) {
@@ -814,10 +844,17 @@ class SwingBiomechanicsEngine {
         }
         val peakMs = relTimes[peakIdx]
         val curve = clean.mapIndexed { idx, fr ->
+            val relT = (relTimes[idx] - peakMs).roundToInt()
+            val shSample = if (relT >= 0) {
+                val tFlyS = relT / 1000f
+                val vMs = shuttleSpeedMs / (1f + ShuttlecockTracker.SHUTTLE_DRAG_K * shuttleSpeedMs * tFlyS)
+                ((vMs * 3.6f) * 10f).roundToInt() / 10f
+            } else null
             CurveSample(
-                relativeMs = (relTimes[idx] - peakMs).roundToInt(),
+                relativeMs = relT,
                 racketKmh = (fr.racketSpeedKmh * 10f).roundToInt() / 10f,
                 wristKmh = (fr.wristSpeedKmh * 10f).roundToInt() / 10f,
+                shuttleKmh = shSample,
                 isPeak = idx == peakIdx
             )
         }
@@ -834,7 +871,11 @@ class SwingBiomechanicsEngine {
             strokeType = strokeType,
             peakSpeedKmh = (peakF.racketSpeedKmh * 10f).roundToInt() / 10f,
             peakSpeedMs = (peakF.racketSpeedMs * 10f).roundToInt() / 10f,
-            estShuttleKmh = (peakF.racketSpeedKmh * 1.38f).roundToInt(),
+            shuttleSpeedKmh = shuttleSpeedKmh,
+            shuttleSpeedMs = shuttleSpeedMs,
+            shuttleEndKmh = shuttleEndKmh,
+            shuttleMeasured = shuttleMeasured,
+            smashFactor = smashFactor,
             wristSpeedKmh = (maxWristKmh * 10f).roundToInt() / 10f,
             whipGain = (whipGain * 100f).roundToInt() / 100f,
             peakAccelMs2 = maxAccel.roundToInt(),
