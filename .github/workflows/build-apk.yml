@@ -27,28 +27,33 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Build Debug APK (Auto-downloads MediaPipe Pose model)
+        id: build_step
         run: |
           PROJECT_DIR="."
           if [ ! -f "settings.gradle.kts" ] && [ -f "AeroCourt_Badminton_Android_App/settings.gradle.kts" ]; then
             PROJECT_DIR="AeroCourt_Badminton_Android_App"
           fi
+          VER=$(grep 'versionName = ' "$PROJECT_DIR/app/build.gradle.kts" | head -n 1 | cut -d'"' -f2)
+          if [ -z "$VER" ]; then VER="3.0.0"; fi
+          APK_NAME="AeroCourt-Badminton-AI-v${VER}.apk"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           gradle -p "$PROJECT_DIR" assembleDebug --stacktrace
-          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" AeroCourt-Badminton-AI-v2.0.0.apk
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APK_NAME"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AeroCourt-Badminton-AI-APK
-          path: AeroCourt-Badminton-AI-v2.0.0.apk
+          name: AeroCourt-Badminton-AI-APK-v${{ steps.build_step.outputs.version }}
+          path: ${{ steps.build_step.outputs.apk_name }}
 
       - name: Publish Direct-Download GitHub Release APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: "羽动智析 AeroCourt AI v2.0.0 (Android APK)"
+          tag_name: v${{ steps.build_step.outputs.version }}
+          name: "羽动智析 AeroCourt AI v${{ steps.build_step.outputs.version }} (V3 球速+拍速双擎版 APK)"
           body: |
-            ### 🏸 羽动智析 AeroCourt AI — 羽毛球挥拍合理性(100分制)与极速测量 Android 客户端
-            - **直接安装**：在 Android 手机浏览器点击下方 `AeroCourt-Badminton-AI-v2.0.0.apk` 即可下载安装。
-            - **核心能力**：CameraX 实时骨骼追踪、1€ 抗抖动精准测速、五维 100 分制动作评分与中文语音实时播报。
-          files: AeroCourt-Badminton-AI-v2.0.0.apk
+            ### 🏸 羽动智析 AeroCourt AI v${{ steps.build_step.outputs.version }} — 羽毛球飞行球速测量 · 拍头极速 · 100分评估 (中英双语)
+            - **直接下载安装 / Direct Install**：点击下方 `${{ steps.build_step.outputs.apk_name }}` 即可直接覆盖安装升级。
+          files: ${{ steps.build_step.outputs.apk_name }}
           prerelease: false
